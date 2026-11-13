@@ -52,6 +52,7 @@ TSFinancialSystem brings portfolio tracking, transaction-ledger accounting, mark
 ### AI Research
 
 - Task-first entry points for company research, earnings review, portfolio review, and thesis tracking.
+- Homepage portfolio chat: ask about cross-account positions (shares, cost, market value, P&L) with figures aggregated server-side; quotes for symbols you don't hold are fetched on demand.
 - GPT and DeepSeek provider support; DeepSeek defaults to `deepseek-flash`.
 - Optional live retrieval: DeepSeek uses its Search API and GPT uses OpenAI web search.
 - Structured reports that separate facts, analysis, assumptions, risks, and follow-up items.

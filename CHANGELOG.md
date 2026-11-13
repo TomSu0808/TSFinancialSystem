@@ -18,6 +18,21 @@
 
 <!-- 在下面这条横线下方追加新记录，保持最新在最上 -->
 
+## [功能] - 2026-11-13 首页全账户 AI 问答（含未持仓标的现查行情）
+
+### 类型：✨新增
+
+- **改了什么**：
+  1. 首页「全账户 AI 分析」卡片改为可对话的「全账户 AI 问答」：每用户一条持续会话，历史入库，可一键清空；右上角保留「查看完整报告」「重新分析」。
+  2. 每题重建实时上下文：识别问题中的持仓标的，仅刷新过期行情（默认 300 秒内跳过），由 Python 精确汇总总股数、总成本、均价、市值、未实现盈亏和分账户明细，模型只负责措辞。
+  3. 未持仓标的（如 NVDA）也能查行情：字母代码先试美股再试加密货币，6 位数字试 A 股/场外基金，3–5 位数字试港股；中文名（如英伟达）由一次轻量模型调用解析成代码后，仍由行情接口取价。取到的价格进入独立「非持仓行情」事实块，标注行情时间、昨收与非持仓状态。
+  4. 纯持仓/价格查询自动跳过联网检索，新闻/事件类问题才检索；检索来源与时间如实展示。
+  5. 新表 `PortfolioChatMessage` 由启动时 `create_all` 自动创建；新增 `/api/portfolio-chat/status`、`GET/POST /messages`、`POST /messages/{id}/cancel`、`DELETE /messages`。
+  6. 新增 `ai_client.complete_text()`，用于标的名称解析等轻量同步调用。
+- **为什么**：用户希望直接在总览页问实时持仓问题，而不是翻报告；且问到未持有的标的（如「昨天英伟达收盘价多少钱」）时，旧逻辑只能拒答——检索抓到的是新闻而非报价。现在价格始终由行情接口给出，检索不参与报价。
+- **影响范围**：`backend/portfolio_chat.py`（新增）、`backend/portfolio_chat_context.py`（新增）、`backend/portfolio_chat_prompt.py`（新增）、`backend/routers/portfolio_chat.py`（新增）、`backend/models.py`、`backend/main.py`、`backend/ai_client.py`、`backend/price_provider.py`、`frontend/src/components/PortfolioChat.jsx`（新增）、`frontend/src/pages/Dashboard.jsx`、`frontend/src/api/index.js`、`backend/tests/test_portfolio_chat.py`（新增）、设计文档。
+- **注意事项**：新表由启动时自动创建，无需手动迁移；备份导出/导入暂未包含问答记录；后端需重启生效。后端全量 450 项测试通过，前端 `vite build` 通过。
+
 ## [功能] - 2026-11-01 IO 收敛为 GPT/DeepSeek、DeepSeek 联网检索、默认模型切到 flash
 
 ### 类型：✨新增 / 💥破坏性变更

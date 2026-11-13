@@ -137,6 +137,18 @@ export const getSnapshots = (params = {}) =>
 export const getPortfolioSummary = () =>
   client.get('/research/portfolio-summary').then((r) => r.data)
 
+// ---- 全账户 AI 问答 ----
+export const getPortfolioChatStatus = () =>
+  client.get('/portfolio-chat/status').then((r) => r.data)
+export const listPortfolioChatMessages = () =>
+  client.get('/portfolio-chat/messages').then((r) => r.data)
+export const createPortfolioChatMessage = (data) =>
+  client.post('/portfolio-chat/messages', data).then((r) => r.data)
+export const cancelPortfolioChatMessage = (id) =>
+  client.post(`/portfolio-chat/messages/${id}/cancel`).then((r) => r.data)
+export const clearPortfolioChatMessages = () =>
+  client.delete('/portfolio-chat/messages').then((r) => r.data)
+
 // ---- 交易记录 ----
 // 保存成功后再刷新行情；行情失败不能让用户误以为保存失败而重复录入。
 const withTransactionRefresh = async (request) => {

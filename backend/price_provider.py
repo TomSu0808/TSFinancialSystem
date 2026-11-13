@@ -47,6 +47,29 @@ def _tencent_code(market: str, symbol: str) -> Optional[str]:
     return None
 
 
+def _normalise_quote_time(raw: str, market: str) -> str:
+    """把腾讯的行情时间统一成可读文本，并标注时区。
+
+    US 返回 "2026-11-12 16:00:01"（美东），HK 返回 "2026/11/13 11:59:59"，
+    A 股返回 "20261113120535"（北京时间）。
+    """
+    raw = (raw or "").strip()
+    if not raw:
+        return ""
+    tz = "美东" if market == "US" else ("北京时间" if market in ("HK", "A", "ETF", "FUND") else "")
+    digits = raw.replace("-", "").replace("/", "").replace(":", "").replace(" ", "")
+    if len(digits) == 14 and digits.isdigit():
+        text = (
+            f"{digits[0:4]}-{digits[4:6]}-{digits[6:8]} "
+            f"{digits[8:10]}:{digits[10:12]}:{digits[12:14]}"
+        )
+    elif len(raw) >= 10:
+        text = raw.replace("/", "-")
+    else:
+        text = raw
+    return f"{text} {tz}".strip()
+
+
 def _quote_tencent(market: str, symbol: str) -> Optional[dict]:
     code = _tencent_code(market, symbol)
     if not code:
@@ -58,7 +81,7 @@ def _quote_tencent(market: str, symbol: str) -> Optional[dict]:
         return None
     body = text.split('="', 1)[1].rstrip('";')
     fields = body.split("~")
-    # 各市场字段一致：[1]=名称 [3]=现价 [4]=昨收
+    # 各市场字段一致：[1]=名称 [3]=现价 [4]=昨收 [30]=行情时间
     if len(fields) < 5 or not fields[3]:
         return None
     try:
@@ -68,7 +91,14 @@ def _quote_tencent(market: str, symbol: str) -> Optional[dict]:
         return None
     if price == 0:                          # 0 多为停牌/无效代码
         return None
-    return {"price": price, "prev_close": prev_close}
+    return {
+        "price": price,
+        "prev_close": prev_close,
+        "name": (fields[1] if len(fields) > 1 else "").strip(),
+        "quoted_at": _normalise_quote_time(
+            fields[30] if len(fields) > 30 else "", market
+        ),
+    }
 
 
 # ---------------- akshare 全市场快照（兜底） ----------------

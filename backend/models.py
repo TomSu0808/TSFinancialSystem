@@ -480,6 +480,30 @@ class ResearchMessage(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=datetime.utcnow)
 
 
+class PortfolioChatMessage(SQLModel, table=True):
+    """首页全账户问答。每个用户一条持续会话，不绑定报告；可整段清空。"""
+    id: Optional[int] = Field(default=None, primary_key=True)
+    user_id: int = Field(foreign_key="user.id", index=True)
+    role: str = ""                   # user | assistant
+    content: str = ""
+    status: str = Field(default="completed")  # queued/running/completed/failed/cancelled
+    request_id: Optional[str] = Field(default=None, index=True)
+    provider: Optional[str] = None
+    model: Optional[str] = None
+    provider_response_id: Optional[str] = None
+    sources_json: Optional[str] = None
+    data_as_of: Optional[str] = None
+    used_web_search: bool = Field(default=False)
+    search_status: Optional[str] = None
+    quote_refresh_json: Optional[str] = None
+    context_compressed: bool = Field(default=False)
+    error_message: Optional[str] = None
+    usage_json: Optional[str] = None
+    cancelled_at: Optional[datetime] = None
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+    updated_at: datetime = Field(default_factory=datetime.utcnow)
+
+
 class ResearchPreference(SQLModel, table=True):
     """用户可编辑的研究偏好；不从资产规模推断。"""
     id: Optional[int] = Field(default=None, primary_key=True)
@@ -534,6 +558,13 @@ class ResearchMessageCreate(SQLModel):
     question: str
     use_web_search: bool = False
     request_id: Optional[str] = None
+
+
+class PortfolioChatMessageCreate(SQLModel):
+    question: str
+    use_web_search: bool = False
+    request_id: Optional[str] = None
+    display_currency: Currency = Currency.CNY
 
 
 class ResearchPreferenceUpdate(SQLModel):

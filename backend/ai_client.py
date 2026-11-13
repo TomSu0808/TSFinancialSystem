@@ -244,6 +244,56 @@ def _start_openai_compatible(provider: str, prompt: str, model: str, api_key: st
     return _store_sync_response(provider, model, text, usage=usage)
 
 
+def complete_text(
+    prompt: str,
+    provider: Optional[str] = None,
+    model: Optional[str] = None,
+    api_key: Optional[str] = None,
+    base_url: Optional[str] = None,
+    max_tokens: int = 400,
+) -> str:
+    """一次同步、小输出的文本补全；用于解析标的名称等轻量任务。
+
+    不用于报告生成，也不走后台轮询。
+    """
+    provider_key = normalize_provider(provider)
+    chosen_model = choose_model(provider_key, model)
+    if provider_key == "gpt":
+        key = api_key or os.getenv("OPENAI_API_KEY", "")
+        if not key:
+            raise AIServiceNotConfigured("GPT service is not configured. Please set OPENAI_API_KEY.")
+        client = _openai_client(key, base_url=base_url)
+    elif provider_key == "deepseek":
+        key = api_key or os.getenv("DEEPSEEK_API_KEY", "")
+        if not key:
+            raise AIServiceNotConfigured(
+                "DeepSeek service is not configured. Please set DEEPSEEK_API_KEY."
+            )
+        client = _openai_client(
+            key,
+            base_url=base_url or os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com"),
+        )
+    else:
+        raise AIServiceNotConfigured(f"Unsupported AI provider: {provider_key}")
+
+    try:
+        response = client.chat.completions.create(
+            model=chosen_model,
+            messages=[{"role": "user", "content": prompt}],
+            max_tokens=max_tokens,
+        )
+    except Exception as exc:
+        # 部分新模型不接受 max_tokens（要求 max_completion_tokens）；退回不设上限。
+        message = str(exc)
+        if "max_tokens" not in message and "max_completion_tokens" not in message:
+            raise
+        response = client.chat.completions.create(
+            model=chosen_model,
+            messages=[{"role": "user", "content": prompt}],
+        )
+    return response.choices[0].message.content or ""
+
+
 def test_provider_connection(
     provider: str,
     api_key: str,
