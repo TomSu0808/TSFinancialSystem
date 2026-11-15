@@ -38,6 +38,8 @@ class ChatContext:
     refresh_summary: Dict[str, Any]
     referenced_holdings: List[Holding]
     held_pairs: set
+    all_holdings: List[Holding]
+    scenario_md: str = ""
 
 
 def _enum_value(value: Any) -> str:
@@ -144,6 +146,13 @@ def extract_ticker_candidates(question: str) -> List[Dict[str, Any]]:
         tail = text[match.end():match.end() + 1]
         if tail in ("年", "月", "日", "点", "%", "％"):
             continue
+        # 「240 美元/股」这类价格不是股票代码。
+        after = text[match.end():match.end() + 3].lstrip()
+        before = text[max(0, match.start() - 4):match.start()]
+        if after.startswith(("美元", "美金", "USD", "元", "块", "刀", "股")):
+            continue
+        if before.endswith("$") or before.endswith(("涨到", "跌到", "目标价")):
+            continue
         if len(raw) == 6:
             add(raw, ["A", "FUND"])
         elif 3 <= len(raw) <= 5:
@@ -208,6 +217,99 @@ def build_market_quote_facts(quotes: List[Dict[str, Any]]) -> str:
             parts.append(f"昨收 {_money(quote['prev_close'], currency)}")
         parts.append("非持仓，仅市场参考")
         lines.append(parts[0] + "：" + "；".join(parts[1:]) + "。")
+    return "\n".join(lines)
+
+
+SCENARIO_HINTS = (
+    "涨到", "跌到", "达到", "变成", "目标价", "如果", "假如", "若",
+    "能赚", "赚多少", "盈利多少", "收益多少", "值多少", "市值多少",
+)
+
+
+def extract_target_price(question: str) -> Optional[float]:
+    """从「如果涨到 240 美元/股」这类问题里取目标价；取不到返回 None。"""
+    q = question or ""
+    if not any(hint in q for hint in SCENARIO_HINTS):
+        return None
+    patterns = (
+        r"(?:涨到|跌到|达到|变成|目标价(?:是|为)?|到)\s*\$?\s*(\d+(?:\.\d+)?)",
+        r"\$\s*(\d+(?:\.\d+)?)",
+        r"(\d+(?:\.\d+)?)\s*(?:美元|美金|USD|刀|块)(?:\s*(?:/股|每股|一股))?",
+    )
+    for pattern in patterns:
+        for match in re.finditer(pattern, q, re.I):
+            try:
+                value = float(match.group(1))
+            except (TypeError, ValueError):
+                continue
+            if 0 < value < 10_000_000:
+                return value
+    return None
+
+
+def build_scenario_facts(
+    referenced: List[Holding],
+    target_price: Optional[float],
+) -> str:
+    """按用户给出的目标价预先算好情景盈亏，避免让模型自己做换算。"""
+    if target_price is None or not referenced:
+        return ""
+    groups: Dict[tuple, Dict[str, Any]] = {}
+    for h in referenced:
+        if h.status != HoldingStatus.open:
+            continue
+        if h.manual_value is not None or not (h.symbol or "").strip() or h.market == Market.NONE:
+            continue
+        key = (_enum_value(h.market), h.symbol.upper(), _enum_value(h.currency))
+        g = groups.setdefault(key, {
+            "market": _enum_value(h.market),
+            "symbol": h.symbol.upper(),
+            "currency": _enum_value(h.currency),
+            "name": (h.name or "").strip() or h.symbol.upper(),
+            "qty": 0.0, "qty_missing": False,
+            "cost": 0.0, "cost_missing": False,
+            "mv": 0.0,
+        })
+        if h.quantity is None:
+            g["qty_missing"] = True
+        else:
+            g["qty"] += float(h.quantity)
+        cb = cost_basis(h)
+        if cb is None:
+            g["cost_missing"] = True
+        else:
+            g["cost"] += float(cb)
+        if has_valuation(h):
+            g["mv"] += market_value(h)
+
+    lines: List[str] = ["## 情景测算（后端按给定目标价计算，勿重算）"]
+    produced = False
+    for g in groups.values():
+        if g["qty_missing"] or g["qty"] <= 0:
+            continue
+        cur = g["currency"]
+        target_mv = target_price * g["qty"]
+        parts = [
+            f"- {g['symbol']}（{g['market']}:{g['symbol']}）· {cur}："
+            f"持股 {_qty(g['qty'])}；目标价 {_money(target_price, cur)}/股"
+            f"→ 目标市值 {_money(target_mv, cur)}"
+        ]
+        if g["cost_missing"] or g["cost"] <= 0:
+            parts.append("平均成本未知，无法计算盈利")
+        else:
+            avg = g["cost"] / g["qty"]
+            pnl = target_mv - g["cost"]
+            pct = pnl / g["cost"] * 100
+            parts.append(
+                f"平均成本 {_money(avg, cur)}/股；相对总成本盈利 "
+                f"{_money(pnl, cur)}（{pct:+.2f}%）"
+            )
+            parts.append(f"相对当前市值变化 {_money(target_mv - g['mv'], cur)}")
+        parts.append("未计交易费用与税费")
+        lines.append(parts[0] + "；" + "；".join(parts[1:]) + "。")
+        produced = True
+    if not produced:
+        return ""
     return "\n".join(lines)
 
 
@@ -445,6 +547,8 @@ def build_chat_context(
     user: User,
     question: str,
     display_currency: Currency,
+    context_hint: str = "",
+    target_price: Optional[float] = None,
 ) -> ChatContext:
     holdings = list(
         session.exec(select(Holding).where(Holding.user_id == user.id)).all()
@@ -454,6 +558,9 @@ def build_chat_context(
         for p in session.exec(select(Platform).where(Platform.user_id == user.id)).all()
     }
     referenced = collect_referenced_holdings(question, holdings)
+    # 短追问（如「不扣税」「平均成本多少」）沿用上一轮提到的标的，避免丢掉上下文。
+    if not referenced and context_hint and len((question or "").strip()) <= 40:
+        referenced = collect_referenced_holdings(context_hint, holdings)
     open_holdings = [h for h in holdings if h.status == HoldingStatus.open]
     held_pairs = {
         (_enum_value(h.market), (h.symbol or "").upper())
@@ -464,6 +571,7 @@ def build_chat_context(
     refresh_summary = refresh_quotes(session, targets)
     to_cny, _usdcny, _fx_updated_at = get_to_cny_rates(session)
     facts = build_symbol_facts(holdings, platforms, display_currency, to_cny, refresh_summary)
+    scenario = build_scenario_facts(referenced, target_price)
     account = build_account_context(session, user, display_currency, compact=True)
     now = datetime.utcnow()
     data_as_of = (
@@ -478,4 +586,6 @@ def build_chat_context(
         refresh_summary=refresh_summary,
         referenced_holdings=referenced,
         held_pairs=held_pairs,
+        all_holdings=holdings,
+        scenario_md=scenario,
     )

@@ -11,6 +11,7 @@ def build_prompt(
     data_as_of: str = "",
     retrieval_md: str = "",
     market_quotes_md: str = "",
+    scenario_md: str = "",
     use_web_search: bool = False,
     search_supported: bool = False,
     search_skipped: bool = False,
@@ -18,7 +19,7 @@ def build_prompt(
     if not use_web_search:
         web_note = "本轮未请求联网检索；不得声称获取了外部资料或最新新闻。"
     elif search_skipped:
-        web_note = "本轮属于持仓/行情查询，系统自动跳过联网检索；价格来自行情接口。"
+        web_note = "本轮属于持仓/行情/情景或追问，系统未发起联网检索；价格与测算来自本地数据和行情接口。"
     elif not search_supported:
         web_note = "本轮请求了联网检索，但当前 Provider 不支持；不得声称掌握最新新闻。"
     else:
@@ -39,8 +40,10 @@ def build_prompt(
         "",
         "## 硬性规则",
         "",
-        "1. 所有数字只能直接引用下方「标的全账户合计」「非持仓行情」「账户汇总与持仓明细」；"
-        "不得自行相加、估算、换算后再报。事实块没有的，直接说缺失。",
+        "1. 所有数字只能直接引用下方「标的全账户合计」「非持仓行情」「情景测算」"
+        "「账户汇总与持仓明细」；不得自行相加、估算、换算后再报。"
+        "情景测算块已按用户给出的目标价算好，可直接引用；不得再自行计算其他情景。"
+        "事实块没有的，直接说缺失。",
         "2. 引用价格必须带行情时间和状态（实时 / 最近收盘 / 可能滞后）。"
         "美股盘后、周末、节假日只能表述为「最近收盘」，不得说成实时。"
         "行情刷新失败时，明确说明使用的是上次价格。",
@@ -69,6 +72,9 @@ def build_prompt(
     if market_quotes_md:
         insert_at = parts.index("## 账户汇总与持仓明细")
         parts[insert_at:insert_at] = [market_quotes_md, ""]
+    if scenario_md:
+        insert_at = parts.index("## 账户汇总与持仓明细")
+        parts[insert_at:insert_at] = [scenario_md, ""]
     if retrieval_md:
         parts.extend([retrieval_md, ""])
     parts.extend([

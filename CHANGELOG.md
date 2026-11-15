@@ -29,9 +29,11 @@
   4. 纯持仓/价格查询自动跳过联网检索，新闻/事件类问题才检索；检索来源与时间如实展示。
   5. 新表 `PortfolioChatMessage` 由启动时 `create_all` 自动创建；新增 `/api/portfolio-chat/status`、`GET/POST /messages`、`POST /messages/{id}/cancel`、`DELETE /messages`。
   6. 新增 `ai_client.complete_text()`，用于标的名称解析等轻量同步调用。
+  7. **情景测算**：目标价类问题（如「涨到 240 美元能赚多少」）由后端先算好目标市值、相对总成本盈亏和相对当前市值变化，写入独立「情景测算」事实块；短追问（如「不扣税」）继承上一轮的标的与目标价。
+  8. **联网门控收紧**：只有明确要新闻/事件/公告等外部信息才检索；纯持仓、价格、情景和量化追问（含「不扣税」）一律跳过，避免把「不扣税」当成独立搜索词返回无关网页。
 - **为什么**：用户希望直接在总览页问实时持仓问题，而不是翻报告；且问到未持有的标的（如「昨天英伟达收盘价多少钱」）时，旧逻辑只能拒答——检索抓到的是新闻而非报价。现在价格始终由行情接口给出，检索不参与报价。
 - **影响范围**：`backend/portfolio_chat.py`（新增）、`backend/portfolio_chat_context.py`（新增）、`backend/portfolio_chat_prompt.py`（新增）、`backend/routers/portfolio_chat.py`（新增）、`backend/models.py`、`backend/main.py`、`backend/ai_client.py`、`backend/price_provider.py`、`frontend/src/components/PortfolioChat.jsx`（新增）、`frontend/src/pages/Dashboard.jsx`、`frontend/src/api/index.js`、`backend/tests/test_portfolio_chat.py`（新增）、设计文档。
-- **注意事项**：新表由启动时自动创建，无需手动迁移；备份导出/导入暂未包含问答记录；后端需重启生效。后端全量 450 项测试通过，前端 `vite build` 通过。
+- **注意事项**：新表由启动时自动创建，无需手动迁移；备份导出/导入暂未包含问答记录；后端需重启生效。后端全量 455 项测试通过，前端 `vite build` 通过。
 
 ## [功能] - 2026-11-01 IO 收敛为 GPT/DeepSeek、DeepSeek 联网检索、默认模型切到 flash
 

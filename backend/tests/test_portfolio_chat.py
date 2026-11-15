@@ -305,6 +305,7 @@ def test_extract_ticker_candidates():
     assert ("600519", ("A", "FUND")) in pairs
     assert ctx.extract_ticker_candidates("what is the price of the stock") == []
     assert ctx.extract_ticker_candidates("2026年怎么样") == []
+    assert ctx.extract_ticker_candidates("如果涨到240美元一股能赚多少") == []
 
 
 def test_market_quote_facts():
@@ -418,3 +419,108 @@ def test_chinese_name_resolved_to_quote(session, user, monkeypatch):
     assert message.status == "completed"
     assert "非持仓行情" in captured["prompt"]
     assert "166.19 USD" in captured["prompt"]
+
+
+# ---- 情景测算与追问 ----
+
+def test_extract_target_price():
+    assert ctx.extract_target_price("如果涨到240美元一股能赚多少钱") == 240.0
+    assert ctx.extract_target_price("跌到 $120 会亏多少") == 120.0
+    assert ctx.extract_target_price("不扣税") is None
+    assert ctx.extract_target_price("平均成本多少钱") is None
+
+
+def test_scenario_facts_computed_server_side(session, user):
+    p = _platform(session, user, "账户")
+    h = _holding(
+        session, user, p, symbol="NVDA", name="英伟达",
+        quantity=100, cost_price=100, current_price=150,
+    )
+    facts = ctx.build_scenario_facts([h], 240.0)
+    assert "情景测算" in facts
+    assert "目标市值 24,000.00 USD" in facts
+    assert "14,000.00 USD（+140.00%）" in facts  # (240-100)*100
+    assert "相对当前市值变化 9,000.00 USD" in facts
+
+
+def test_followup_inherits_symbol_and_scenario(session, user, monkeypatch):
+    p = _platform(session, user, "账户")
+    _holding(
+        session, user, p, symbol="NVDA", name="英伟达",
+        quantity=100, cost_price=100, current_price=150,
+        price_updated_at=datetime.utcnow(),
+    )
+    result = ctx.build_chat_context(
+        session, user, "如果涨到240美元能赚多少，不扣税", Currency.CNY,
+        context_hint="查一下我现在多少股 NVDA", target_price=240.0,
+    )
+    assert [h.symbol for h in result.referenced_holdings] == ["NVDA"]
+    assert "14,000.00 USD（+140.00%）" in result.scenario_md
+
+
+def test_quant_followup_never_searches(session, user, monkeypatch):
+    p = _platform(session, user, "账户")
+    _holding(
+        session, user, p, symbol="NVDA", name="英伟达",
+        quantity=100, cost_price=100, current_price=150,
+        price_updated_at=datetime.utcnow(),
+    )
+    session.add(PortfolioChatMessage(
+        user_id=user.id, role="user", content="查一下我现在多少股 NVDA", status="completed",
+    ))
+    session.add(PortfolioChatMessage(
+        user_id=user.id, role="assistant", content="你持有 100 股", status="completed",
+    ))
+    session.commit()
+
+    captured = {}
+    _fake_provider(monkeypatch, captured)
+    searches = []
+
+    def fake_search(**kwargs):
+        searches.append(kwargs)
+        return {
+            "ok": True, "results": [], "queries": kwargs.get("queries") or [],
+            "billed_requests": 0, "errors": [], "retrieved_at": "now",
+        }
+
+    monkeypatch.setattr(portfolio_chat.web_search, "run_search", fake_search)
+    message = portfolio_chat.start_question(
+        session, user, "如果涨到240美元一股能赚多少钱，不扣税",
+        True, Currency.CNY, run_inline=True,
+    )
+    assert message.status == "completed"
+    assert searches == []  # 量化/情景追问不联网
+    assert "情景测算" in captured["prompt"]
+    assert "14,000.00 USD（+140.00%）" in captured["prompt"]
+
+
+def test_news_question_still_searches(session, user, monkeypatch):
+    p = _platform(session, user, "账户")
+    _holding(
+        session, user, p, symbol="NVDA", name="英伟达",
+        quantity=100, cost_price=100, current_price=150,
+        price_updated_at=datetime.utcnow(),
+    )
+    captured = {}
+    _fake_provider(monkeypatch, captured)
+    searches = []
+
+    def fake_search(**kwargs):
+        searches.append(kwargs)
+        return {
+            "ok": True,
+            "results": [{
+                "title": "NVIDIA news", "url": "https://example.com/nvda",
+                "date": "2026-11-13", "via": "deepseek_search",
+            }],
+            "queries": kwargs.get("queries") or [],
+            "billed_requests": 1, "errors": [], "retrieved_at": "now",
+        }
+
+    monkeypatch.setattr(portfolio_chat.web_search, "run_search", fake_search)
+    message = portfolio_chat.start_question(
+        session, user, "NVDA 最近有什么新闻？", True, Currency.CNY, run_inline=True,
+    )
+    assert message.status == "completed"
+    assert len(searches) == 1

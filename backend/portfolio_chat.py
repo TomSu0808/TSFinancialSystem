@@ -40,6 +40,18 @@ RESOLVE_INSTRUMENTS = os.getenv(
 
 _VALID_MARKETS = {"US", "HK", "A", "FUND", "CRYPTO"}
 
+# 只有明确要“新闻/事件/背景”才联网；量化追问和情景问题一律不搜。
+NEWS_TERMS = (
+    "新闻", "消息", "公告", "财报", "业绩", "事件", "政策", "宏观", "最新",
+    "最近", "怎么样", "如何", "情况", "发生了什么", "怎么看", "前景", "估值",
+    "分析师", "评级", "目标价", "分红", "回购", "诉讼", "监管", "收购", "裁员",
+)
+QUANT_TERMS = (
+    "多少股", "几股", "成本", "均价", "盈亏", "浮亏", "浮盈", "持仓", "仓位",
+    "占比", "市值", "股数", "值多少", "赚多少", "能赚", "盈利", "收益",
+    "不扣税", "扣税", "手续费", "汇率",
+)
+
 
 def _default_key(session: Session, user: User) -> Optional[UserAIKey]:
     keys = list(session.exec(
@@ -399,8 +411,21 @@ def _run_answer(
             prior = prior[:-1]
         history, compressed = _history_for_prompt(prior)
 
+        # 短追问沿用上一轮标的；情景追问沿用上一轮的目标价。
+        prior_users = [m for m in prior if m.role == "user" and m.content][-2:]
+        context_hint = "\n".join(m.content[:300] for m in prior_users)
+        target_price = portfolio_chat_context.extract_target_price(question)
+        if target_price is None:
+            for message in reversed(
+                [m for m in prior if m.role == "user" and m.content][-3:]
+            ):
+                target_price = portfolio_chat_context.extract_target_price(message.content)
+                if target_price is not None:
+                    break
+
         chat_ctx = portfolio_chat_context.build_chat_context(
-            session, user, question, display_currency
+            session, user, question, display_currency,
+            context_hint=context_hint, target_price=target_price,
         )
         # 未持有的标的也可以现查行情；中文名先由模型解析成代码，价格仍只来自行情接口。
         price_question = portfolio_chat_context.is_price_question(question)
@@ -408,7 +433,13 @@ def _run_answer(
             portfolio_chat_context.extract_ticker_candidates(question),
             chat_ctx.held_pairs,
         )
-        if not market_quotes and price_question and RESOLVE_INSTRUMENTS:
+        if (
+            not market_quotes
+            and price_question
+            and RESOLVE_INSTRUMENTS
+            and not chat_ctx.referenced_holdings
+            and target_price is None
+        ):
             resolved = _resolve_instruments(
                 question, provider, model, api_key, base_url
             )
@@ -421,7 +452,11 @@ def _run_answer(
 
         assistant.data_as_of = chat_ctx.data_as_of
         assistant.quote_refresh_json = json.dumps(
-            {"held": chat_ctx.refresh_summary, "market": market_quotes},
+            {
+                "held": chat_ctx.refresh_summary,
+                "market": market_quotes,
+                "scenario_target_price": target_price,
+            },
             ensure_ascii=False,
         )
         assistant.context_compressed = compressed
@@ -430,16 +465,17 @@ def _run_answer(
 
         requested = bool(use_web_search)
         search_supported = ai_client.provider_supports_web_search(provider)
-        effective_search = requested and search_supported
-        skipped_lookup = False
-        if effective_search and (
+        wants_news = any(term in question for term in NEWS_TERMS)
+        is_quant = (
             portfolio_chat_context.is_holdings_lookup(
                 question, chat_ctx.referenced_holdings
             )
-            or (market_quotes and price_question)
-        ):
-            effective_search = False
-            skipped_lookup = True
+            or price_question
+            or target_price is not None
+            or any(term in question for term in QUANT_TERMS)
+        )
+        effective_search = requested and search_supported and wants_news and not is_quant
+        skipped_lookup = requested and not effective_search
 
         retrieval: Optional[Dict[str, Any]] = None
         if (
@@ -458,8 +494,8 @@ def _run_answer(
         if skipped_lookup:
             retrieval_md = (
                 "\n\n## 联网检索\n\n"
-                "本轮问题属于持仓/行情查询，系统未发起联网检索；价格来自行情接口，"
-                "回答不得声称使用了外部检索。\n"
+                "本轮问题属于持仓/行情/情景或简短追问，系统未发起联网检索；"
+                "价格与测算来自本地数据和行情接口，回答不得声称使用了外部检索。\n"
             )
         elif requested and not search_supported:
             retrieval_md = (
@@ -477,6 +513,7 @@ def _run_answer(
             data_as_of=chat_ctx.data_as_of,
             retrieval_md=retrieval_md,
             market_quotes_md=market_quotes_md,
+            scenario_md=chat_ctx.scenario_md,
             use_web_search=requested,
             search_supported=search_supported,
             search_skipped=skipped_lookup,
