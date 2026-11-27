@@ -12,6 +12,7 @@ def build_prompt(
     retrieval_md: str = "",
     market_quotes_md: str = "",
     scenario_md: str = "",
+    txn_md: str = "",
     use_web_search: bool = False,
     search_supported: bool = False,
     search_skipped: bool = False,
@@ -41,7 +42,7 @@ def build_prompt(
         "## 硬性规则",
         "",
         "1. 所有数字只能直接引用下方「标的全账户合计」「非持仓行情」「情景测算」"
-        "「账户汇总与持仓明细」；不得自行相加、估算、换算后再报。"
+        "「交易流水」「账户汇总与持仓明细」；不得自行相加、估算、换算后再报。"
         "情景测算块已按用户给出的目标价算好，可直接引用；不得再自行计算其他情景。"
         "事实块没有的，直接说缺失。",
         "2. 引用价格必须带行情时间和状态（实时 / 最近收盘 / 可能滞后）。"
@@ -75,11 +76,31 @@ def build_prompt(
     if scenario_md:
         insert_at = parts.index("## 账户汇总与持仓明细")
         parts[insert_at:insert_at] = [scenario_md, ""]
+    if txn_md:
+        insert_at = parts.index("## 账户汇总与持仓明细")
+        parts[insert_at:insert_at] = [txn_md, ""]
     if retrieval_md:
         parts.extend([retrieval_md, ""])
     parts.extend([
         f"**联网说明**：{web_note}",
         "",
+    ])
+    if txn_md:
+        parts.extend([
+            "## 交易与操作评价（仅在用户问「买了什么/操作怎么样」时使用）",
+            "",
+            "- 先按「交易流水」块报事实：买了/卖了哪些标的、笔数、数量、金额、日期，"
+            "没有交易就直说该窗口内没有交易记录。",
+            "- 评价只能基于事实块可核对的角度：买入时点与最新价的差距、"
+            "加仓是否推高或摊低平均成本、卖出后该标的当前价格、"
+            "新增仓位在总资产中的权重变化、是否集中在少数标的。"
+            "引用「现价对照」时必须带上其行情时间；行情时间不是今天时只能说「最近收盘/可能滞后」。",
+            "- 不得编造未出现在事实块里的成本、收益率或基准对比；"
+            "事实块不足时直接说明缺少哪项数据。",
+            "- 评价限于「操作特征与可观察后果」，不承诺收益，不写成买入/卖出指令。",
+            "",
+        ])
+    parts.extend([
         "## 用户问题",
         "",
         question,

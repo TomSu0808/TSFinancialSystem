@@ -524,3 +524,340 @@ def test_news_question_still_searches(session, user, monkeypatch):
     )
     assert message.status == "completed"
     assert len(searches) == 1
+
+# ---- 交易流水：按「今天」锚定窗口 ----
+
+def _txn(session, user, platform, date, action, **overrides):
+    from models import Transaction
+    fields = dict(
+        user_id=user.id, platform_id=platform.id, date=date, action=action,
+        name="Meta", symbol="META", currency="USD", quantity=10.0, price=100.0,
+    )
+    fields.update(overrides)
+    t = Transaction(**fields)
+    session.add(t)
+    session.commit()
+    session.refresh(t)
+    return t
+
+
+def test_resolve_txn_window_anchors_on_today():
+    today = datetime(2026, 11, 27)  # 周五
+    start, end, label = ctx.resolve_txn_window("我上周买了什么", today=today)
+    assert (start, end) == ("2026-11-16", "2026-11-22")
+    assert label == "上周"
+
+    start, end, label = ctx.resolve_txn_window("这周操作怎么样", today=today)
+    assert (start, end) == ("2026-11-23", "2026-11-27")
+
+    start, end, label = ctx.resolve_txn_window("过去一周", today=today)
+    assert (start, end) == ("2026-11-20", "2026-11-27")
+
+    start, end, label = ctx.resolve_txn_window("上个月买了什么", today=today)
+    assert (start, end) == ("2026-10-01", "2026-10-31")
+    assert label == "上月"
+
+    start, end, label = ctx.resolve_txn_window("过去一个月", today=today)
+    assert (start, end) == ("2026-10-28", "2026-11-27")
+
+    start, end, label = ctx.resolve_txn_window("最近 45 天", today=today)
+    assert (start, end) == ("2026-10-13", "2026-11-27")
+
+    start, end, label = ctx.resolve_txn_window("把全部持仓说一遍", today=today)
+    assert (start, end) == ("2026-10-28", "2026-11-27")  # 未给时间词时默认近 30 天
+    assert label == "近 30 天"
+
+
+def test_transaction_facts_group_and_flag_missing_dates(session, user):
+    from models import Transaction
+    p = _platform(session, user, "富途")
+    _txn(session, user, p, "2026-11-24", "buy", quantity=10, price=100)
+    _txn(session, user, p, "2026-11-25", "buy", quantity=5, price=110, fee=1, amount=551)
+    _txn(session, user, p, "2026-11-26", "sell", quantity=4, price=120, name="Meta")
+    _txn(session, user, p, "2026-11-26", "buy", quantity=100, price=1,
+         symbol="000001", name="平安银行", currency="CNY")
+    _txn(session, user, p, "2026-10-01", "buy", quantity=1, price=1)  # 窗口外
+
+    facts = ctx.build_transaction_facts(
+        session, user, "2026-11-23", "2026-11-27", "本周", TO_CNY,
+    )
+    assert "2026-10-01" not in facts
+    assert "META" in facts and "000001" in facts
+    assert "买入 2 笔，合计 15 股" in facts
+    assert "卖出 1 笔，合计 4 股" in facts
+    assert "1,551.00 USD" in facts   # 10×100 + 手填净额 551
+    assert "551.00 USD" in facts     # 手填净额优先于 量×价
+    assert "手续费 1.00 USD" in facts
+    assert "000001" in facts and "CNY" in facts
+
+
+def test_transaction_facts_mark_missing_price(session, user):
+    p = _platform(session, user, "账户")
+    _txn(session, user, p, "2026-11-24", "buy", quantity=None, price=None)
+    facts = ctx.build_transaction_facts(
+        session, user, "2026-11-23", "2026-11-27", "本周", TO_CNY,
+    )
+    assert "数量缺失" in facts
+    assert "金额未知" in facts
+
+
+def test_transaction_facts_empty_window_is_explicit(session, user):
+    p = _platform(session, user, "账户")
+    _txn(session, user, p, "2026-07-01", "buy")
+    facts = ctx.build_transaction_facts(
+        session, user, "2026-11-23", "2026-11-27", "本周", TO_CNY,
+    )
+    assert "该窗口内没有交易记录" in facts
+    assert "2026-11-23 至 2026-11-27" in facts
+
+
+def test_build_chat_context_includes_transactions(session, user, monkeypatch):
+    p = _platform(session, user, "账户")
+    _holding(session, user, p, price_updated_at=datetime.utcnow())
+    _txn(session, user, p, (datetime.utcnow() - timedelta(days=2)).strftime("%Y-%m-%d"), "buy")
+    _txn(session, user, p, "2020-01-02", "buy", price=1, quantity=1)
+    monkeypatch.setattr(ctx, "fetch_quote", lambda m, s: {"price": 150.0})
+
+    result = ctx.build_chat_context(
+        session, user, "我过去一周买了什么，操作怎么样", Currency.CNY,
+    )
+    assert "交易流水" in result.txn_md
+    assert "2020-01-02" not in result.txn_md
+
+
+def test_prompt_includes_transaction_block(session, user, monkeypatch):
+    p = _platform(session, user, "账户")
+    _holding(session, user, p, price_updated_at=datetime.utcnow())
+    today = datetime.utcnow().strftime("%Y-%m-%d")
+    _txn(session, user, p, today, "buy", quantity=7, price=50)
+    captured = {}
+    _fake_provider(monkeypatch, captured)
+    monkeypatch.setattr(ctx, "fetch_quote", lambda m, s: {"price": 150.0})
+
+    message = portfolio_chat.start_question(
+        session, user, "我这周都买了什么，整体操作怎么样？", True, Currency.CNY, run_inline=True,
+    )
+    assert message.status == "completed"
+    prompt = captured["prompt"]
+    assert "## 交易流水" in prompt
+    assert "350.00 USD" in prompt
+    assert "操作评价" in prompt
+
+
+def test_txn_question_skips_news_search(session, user, monkeypatch):
+    captured = {}
+    _fake_provider(monkeypatch, captured)
+    searches = []
+    monkeypatch.setattr(
+        portfolio_chat.web_search, "run_search",
+        lambda **kwargs: searches.append(kwargs) or {"ok": True, "results": []},
+    )
+    message = portfolio_chat.start_question(
+        session, user, "我过去一个月买了什么，觉得我操作怎么样？",
+        True, Currency.CNY, run_inline=True,
+    )
+    assert message.status == "completed"
+    assert searches == []
+    assert "## 交易流水" in captured["prompt"]
+
+
+def test_operation_review_with_month_word_is_transaction_question():
+    assert ctx.is_transaction_question("上个月操作怎么样")
+    assert ctx.is_transaction_question("我买了什么")
+    assert not ctx.is_transaction_question("NVDA 现在多少钱")
+
+
+def test_transaction_facts_marks_unknown_fx(session, user):
+    p = _platform(session, user, "沪港通")
+    _txn(session, user, p, "2026-11-24", "buy", currency="HKD", cash_currency="CNY",
+         fx_rate=None, quantity=100, price=10)
+    to_cny = {Currency.CNY: 1.0}
+    facts = ctx.build_transaction_facts(
+        session, user, "2026-11-23", "2026-11-27", "本周", to_cny,
+    )
+    assert "部分金额缺失" in facts
+    assert "未给出折算合计" in facts
+
+
+def test_transaction_facts_adjust_and_dividend_semantics(session, user):
+    p = _platform(session, user, "账户")
+    _txn(session, user, p, "2026-11-24", "adjust", quantity=50, price=90)
+    _txn(session, user, p, "2026-11-25", "dividend", quantity=12.5)
+    facts = ctx.build_transaction_facts(
+        session, user, "2026-11-23", "2026-11-27", "本周", TO_CNY,
+    )
+    assert "持仓校准 1 笔" in facts
+    assert "校准后数量 50 股" in facts
+    assert "均价 90.00 USD" in facts
+    assert "分红/利息 1 笔，金额 12.50 USD" in facts
+    assert "买入金额合计" not in facts  # 没有买入时不报折算合计
+
+
+def test_transaction_facts_sell_only_has_no_buy_total(session, user):
+    p = _platform(session, user, "账户")
+    _txn(session, user, p, "2026-11-24", "sell", quantity=10, price=120)
+    facts = ctx.build_transaction_facts(
+        session, user, "2026-11-23", "2026-11-27", "本周", TO_CNY,
+    )
+    assert "卖出 1 笔，合计 10 股" in facts
+    assert "买入金额合计" not in facts
+    assert "未给出折算合计" not in facts
+
+
+def test_transaction_question_requires_intent_with_only_time_words():
+    assert ctx.is_transaction_question("上个月操作怎么样")
+    assert ctx.is_transaction_question("这周都干了什么")
+    assert not ctx.is_transaction_question("NVDA 最近一年涨了多少")
+    assert not ctx.is_transaction_question("上个月 NVDA 收盘价多少")
+
+
+def test_local_today_uses_configured_timezone():
+    from datetime import timezone
+    # 2026-11-26 20:00 UTC = 2026-11-27 04:00 北京时间
+    moment = datetime(2026, 11, 26, 20, 0, tzinfo=timezone.utc)
+    assert ctx.local_today(moment) == datetime(2026, 11, 27).date()
+    assert ctx.local_today(datetime(2026, 11, 26, 2, 0, tzinfo=timezone.utc)) == datetime(2026, 11, 26).date()
+
+
+def test_txn_window_uses_local_today(monkeypatch):
+    from datetime import timezone
+    monkeypatch.setattr(
+        ctx, "_now", lambda: datetime(2026, 11, 26, 20, 0, tzinfo=timezone.utc),
+    )
+    assert ctx.resolve_txn_window("本周")[:2] == ("2026-11-23", "2026-11-27")
+
+
+def test_transaction_facts_compare_buy_price_with_latest(session, user):
+    p = _platform(session, user, "账户")
+    _holding(
+        session, user, p, symbol="META", name="Meta", quantity=15,
+        cost_price=100.0, current_price=150.0,
+        price_updated_at=datetime.utcnow(),
+    )
+    _txn(session, user, p, "2026-11-24", "buy", quantity=10, price=100)
+    _txn(session, user, p, "2026-11-25", "buy", quantity=5, price=110)
+    facts = ctx.build_transaction_facts(
+        session, user, "2026-11-23", "2026-11-27", "本周", TO_CNY,
+    )
+    assert "窗口内买入标的的现价对照" in facts
+    assert "买入均价 103.33 USD" in facts
+    assert "最新价 150.00 USD" in facts
+    assert "+45.16%" in facts
+
+
+def test_transaction_facts_skip_comparison_without_quote(session, user):
+    p = _platform(session, user, "账户")
+    _txn(session, user, p, "2026-11-24", "buy", symbol="ZZZZ", quantity=1, price=10)
+    facts = ctx.build_transaction_facts(
+        session, user, "2026-11-23", "2026-11-27", "本周", TO_CNY,
+    )
+    assert "窗口内买入标的的现价对照" not in facts
+
+
+def test_transaction_question_time_only_needs_first_person():
+    assert ctx.is_transaction_question("我这周都干了什么")
+    assert ctx.is_transaction_question("我上个月表现如何")
+    # 命中具体标的时问的是行情，不是流水。
+    assert not ctx.is_transaction_question("上周英伟达怎么样", referenced=1)
+
+
+def test_suggestions_include_transaction_review(session, user):
+    p = _platform(session, user, "账户")
+    _holding(session, user, p, price_updated_at=datetime.utcnow())
+    items = portfolio_chat._suggestions(session, user)
+    assert any("买了什么" in s for s in items)
+
+
+def test_buy_comparison_skips_cross_currency_settlement(session, user):
+    p = _platform(session, user, "沪港通")
+    _holding(
+        session, user, p, market="HK", symbol="700", name="腾讯",
+        currency="HKD", quantity=100, cost_price=300.0, current_price=400.0,
+        price_updated_at=datetime.utcnow(),
+    )
+    _txn(session, user, p, "2026-11-24", "buy", market="HK", symbol="700",
+         currency="HKD", cash_currency="CNY", fx_rate=0.9, quantity=100, price=300)
+    facts = ctx.build_transaction_facts(
+        session, user, "2026-11-23", "2026-11-27", "本周", TO_CNY,
+    )
+    # 均价是 HKD，结算币种是 CNY，直接比会混币种，故不给对照。
+    assert "窗口内买入标的的现价对照" not in facts
+
+
+def test_market_volume_question_is_not_a_transaction_review():
+    assert not ctx.is_transaction_question("NVDA 今天成交量多少")
+    assert not ctx.is_transaction_question("英伟达交易量大吗")
+
+
+def test_txn_window_accepts_chinese_numerals():
+    today = datetime(2026, 11, 27)
+    assert ctx.resolve_txn_window("过去三个月买了什么", today=today)[:2] == (
+        "2026-08-29", "2026-11-27",
+    )
+    assert ctx.resolve_txn_window("最近两周操作怎么样", today=today)[:2] == (
+        "2026-11-13", "2026-11-27",
+    )
+    assert ctx.resolve_txn_window("最近十天", today=today)[:2] == (
+        "2026-11-17", "2026-11-27",
+    )
+
+
+def test_txn_window_half_year_and_last_year():
+    today = datetime(2026, 11, 27)
+    assert ctx.resolve_txn_window("我半年内买了什么", today=today)[:2] == (
+        "2026-05-29", "2026-11-27",
+    )
+    assert ctx.resolve_txn_window("去年操作怎么样", today=today)[:2] == (
+        "2025-01-01", "2025-12-31",
+    )
+
+
+def test_transaction_facts_caps_detail_rows(session, user):
+    p = _platform(session, user, "账户")
+    for day in range(1, 16):
+        _txn(session, user, p, f"2026-11-{day:02d}", "buy", quantity=1, price=float(day))
+    facts = ctx.build_transaction_facts(
+        session, user, "2026-11-01", "2026-11-27", "本月", TO_CNY,
+    )
+    assert "买入 15 笔" in facts
+    assert "2026-11-01 买入" not in facts   # 最早的逐条省略
+    assert "2026-11-15 买入" in facts       # 最近 8 笔保留
+    assert "另有 7 笔较早记录未逐条列出" in facts
+
+
+def test_adjust_detail_is_marked_non_cashflow(session, user):
+    p = _platform(session, user, "账户")
+    _txn(session, user, p, "2026-11-24", "adjust", quantity=50, price=90)
+    facts = ctx.build_transaction_facts(
+        session, user, "2026-11-23", "2026-11-27", "本周", TO_CNY,
+    )
+    assert "参考金额 4,500.00 USD（非现金流）" in facts
+
+
+def test_buy_comparison_carries_quote_time(session, user):
+    p = _platform(session, user, "账户")
+    stamp = datetime(2026, 11, 26, 9, 30)
+    _holding(
+        session, user, p, symbol="META", name="Meta", quantity=10,
+        cost_price=100.0, current_price=150.0, price_updated_at=stamp,
+    )
+    _txn(session, user, p, "2026-11-24", "buy", quantity=10, price=100)
+    facts = ctx.build_transaction_facts(
+        session, user, "2026-11-23", "2026-11-27", "本周", TO_CNY,
+    )
+    assert "行情时间 2026-11-26T09:30:00" in facts
+
+
+def test_short_followup_inherits_transaction_window(session, user, monkeypatch):
+    p = _platform(session, user, "账户")
+    _holding(session, user, p, price_updated_at=datetime.utcnow())
+    today = datetime.utcnow().strftime("%Y-%m-%d")
+    _txn(session, user, p, today, "buy", quantity=3, price=50)
+    monkeypatch.setattr(ctx, "fetch_quote", lambda m, s: {"price": 150.0})
+
+    result = ctx.build_chat_context(
+        session, user, "整体评价一下", Currency.CNY,
+        context_hint="我过去一个月买了什么",
+    )
+    assert "## 交易流水" in result.txn_md
+    assert "150.00 USD" in result.txn_md  # 跟随窗口应为近 30 天，含今天的买入

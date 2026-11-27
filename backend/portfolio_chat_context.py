@@ -6,14 +6,16 @@
 import os
 import re
 from dataclasses import dataclass
-from datetime import datetime
-from typing import Any, Dict, List, Optional
+from datetime import date, datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional, Tuple
+from zoneinfo import ZoneInfo
 
 from sqlmodel import Session, select
 
+from config import AUTO_REFRESH_TIMEZONE
 from models import (
-    AssetType, Currency, Holding, HoldingStatus, Market, Platform, User,
-    cost_basis, has_valuation, market_value, profit,
+    AssetType, Currency, Holding, HoldingStatus, Market, Platform, Transaction,
+    TxnAction, User, cost_basis, has_valuation, market_value, profit,
 )
 from portfolio_context import build_account_context, get_to_cny_rates
 from price_provider import fetch_quote
@@ -40,6 +42,7 @@ class ChatContext:
     held_pairs: set
     all_holdings: List[Holding]
     scenario_md: str = ""
+    txn_md: str = ""
 
 
 def _enum_value(value: Any) -> str:
@@ -313,6 +316,446 @@ def build_scenario_facts(
     return "\n".join(lines)
 
 
+# 交易/操作类问题：需要流水事实，且不应触发联网检索。
+TXN_TERMS = (
+    "买入", "卖出", "买了", "卖了", "买过", "卖过", "买的", "卖的", "加仓",
+    "减仓", "建仓", "清仓", "调仓", "交易", "操作", "定投", "复盘", "流水",
+    "成交",
+)
+DEFAULT_TXN_DAYS = 30
+# 每组每动作最多逐条列出的笔数；更早的只进汇总，避免 prompt 过长。
+TXN_DETAIL_LIMIT = 8
+# 只提到时间词时，还需「回顾操作」的意图；且不能只盯着某个标的
+# （「上周英伟达怎么样」问的是行情，不是自己的流水）。
+TXN_REVIEW_TERMS = (
+    "做了", "干了", "表现", "怎么样", "如何", "情况", "回顾", "看看",
+)
+# 「成交量/交易量」是市场数据，不是自己的流水。
+MARKET_VOLUME_TERMS = ("成交量", "交易量", "成交额", "交易额", "成交明细")
+
+
+def is_transaction_question(question: str, referenced: int = 0) -> bool:
+    q = question or ""
+    if any(term in q for term in MARKET_VOLUME_TERMS):
+        return False
+    if any(term in q for term in TXN_TERMS):
+        return True
+    if referenced:
+        return False
+    if not any(term in q for term in TXN_REVIEW_TERMS):
+        return False
+    return _match_txn_window(q, local_today()) is not None
+
+
+def _month_start(d: date) -> date:
+    return d.replace(day=1)
+
+
+def _now() -> datetime:
+    """当前时刻（UTC，带 tzinfo），便于测试替换。"""
+    return datetime.now(timezone.utc)
+
+
+def local_today(moment: Optional[datetime] = None) -> date:
+    """「今天」按 AUTO_REFRESH_TIMEZONE 计算（默认 Asia/Shanghai）。
+
+    交易日期是用户本地日期，直接用 UTC 会在北京时间 0–8 点算错一天。
+    """
+    moment = moment or _now()
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    try:
+        tz = ZoneInfo(AUTO_REFRESH_TIMEZONE)
+    except Exception:
+        tz = timezone.utc
+    return moment.astimezone(tz).date()
+
+
+def _prev_month_range(d: date) -> Tuple[date, date]:
+    last_prev = _month_start(d) - timedelta(days=1)
+    return _month_start(last_prev), last_prev
+
+
+_CN_NUMERALS = {
+    "一": 1, "两": 2, "二": 2, "三": 3, "四": 4, "五": 5,
+    "六": 6, "七": 7, "八": 8, "九": 9, "十": 10,
+}
+
+
+def _parse_count(token: str) -> Optional[int]:
+    """解析「3」「三」「十二」「二十」「两」这类数量词。"""
+    token = (token or "").strip()
+    if not token:
+        return None
+    if token.isdigit():
+        return int(token)
+    if token in ("十一", "十二"):
+        return 10 + _CN_NUMERALS[token[-1]]
+    if token.startswith("十"):
+        rest = token[1:]
+        return 10 + (_CN_NUMERALS.get(rest, 0) if rest else 0)
+    if token.endswith("十"):
+        return _CN_NUMERALS.get(token[0], 0) * 10
+    return _CN_NUMERALS.get(token)
+
+
+_COUNT = r"(\d+|[一二两三四五六七八九十]+)"
+
+
+def _match_txn_window(question: str, today: date) -> Optional[Tuple[date, date, str]]:
+    """解析问题里的显式时间词；没有时间词返回 None。以 today 为锚点。"""
+    q = question or ""
+
+    # 「过去/近/最近 N 天/周/个月」优先，避免被「一个月」的月规则截走。
+    match = re.search(rf"(?:过去|近|最近)\s*{_COUNT}\s*(天|日)", q)
+    if match:
+        n = _parse_count(match.group(1))
+        if n:
+            n = max(1, min(n, 3650))
+            return today - timedelta(days=n), today, f"近 {n} 天"
+    match = re.search(rf"(?:过去|近|最近)\s*{_COUNT}\s*(?:个)?(?:周|星期|礼拜)", q)
+    if match:
+        n = _parse_count(match.group(1))
+        if n:
+            n = max(1, min(n, 520)) * 7
+            return today - timedelta(days=n), today, f"近 {n} 天"
+    match = re.search(rf"(?:过去|近|最近)\s*{_COUNT}\s*个?月", q)
+    if match:
+        n = _parse_count(match.group(1))
+        if n:
+            n = max(1, min(n, 120)) * 30
+            return today - timedelta(days=n), today, f"近 {n} 天"
+
+    if re.search(r"(?:上个?|前个?)(?:周|星期|礼拜)", q):
+        this_monday = today - timedelta(days=today.weekday())
+        return this_monday - timedelta(days=7), this_monday - timedelta(days=1), "上周"
+    if re.search(r"本周|这周|这星期|这个?礼拜", q):
+        return today - timedelta(days=today.weekday()), today, "本周"
+    if re.search(r"过去一周|近一周|最近一周|过去7天|近7天|最近7天", q):
+        return today - timedelta(days=7), today, "近 7 天"
+    if re.search(r"上个?月|前个?月", q):
+        start, end = _prev_month_range(today)
+        return start, end, "上月"
+    if re.search(r"本月|这个?月|这月", q):
+        return _month_start(today), today, "本月"
+    if re.search(r"过去一个月|近一个月|最近一个月", q):
+        return today - timedelta(days=DEFAULT_TXN_DAYS), today, f"近 {DEFAULT_TXN_DAYS} 天"
+    if re.search(r"去年", q):
+        last_year = today.year - 1
+        return (
+            date(last_year, 1, 1), date(last_year, 12, 31), f"{last_year} 年",
+        )
+    if re.search(r"半年", q):
+        return today - timedelta(days=182), today, "近 182 天"
+    if re.search(r"今年|年初至今|过去一年|近一年|最近一年", q):
+        return today.replace(month=1, day=1), today, "今年"
+    return None
+
+
+def resolve_txn_window(
+    question: str,
+    today: Optional[Any] = None,
+) -> Tuple[str, str, str]:
+    """把问题里的时间词解析成 (起始日, 结束日, 标签)，以「今天」为锚点。
+
+    没有时间词时默认最近 30 天；不解析模糊表述（「前段时间」按默认窗口）。
+    """
+    if today is None:
+        today = local_today()
+    if isinstance(today, datetime):
+        today = today.date()
+    window = _match_txn_window(question or "", today)
+    if window is None:
+        window = (today - timedelta(days=DEFAULT_TXN_DAYS), today, f"近 {DEFAULT_TXN_DAYS} 天")
+    start, end, label = window
+    return start.isoformat(), end.isoformat(), label
+
+
+def _txn_net(txn: Transaction) -> Optional[float]:
+    """成交金额（结算币种）；手填 amount 优先；缺价或缺汇率返回 None。
+
+    - buy/sell：净现金流，量×价±费（跨币种再乘汇率）
+    - dividend：实际到账，amount 优先，其次 quantity（与现金账本口径一致）
+    - adjust：持仓校准无现金流，按「校准后数量 × 校准均价」给参考金额
+    """
+    if txn.action == TxnAction.adjust:
+        if txn.quantity is None or txn.price is None:
+            return None
+        return float(txn.quantity) * float(txn.price)
+    if txn.action == TxnAction.dividend:
+        if txn.amount is not None and txn.amount > 0:
+            return float(txn.amount)
+        return float(txn.quantity) if txn.quantity is not None else None
+    if txn.amount is not None:
+        return float(txn.amount)
+    if txn.quantity is None or txn.price is None:
+        return None
+    gross = float(txn.quantity) * float(txn.price)
+    fee = float(txn.fee or 0.0)
+    net = gross + fee if txn.action == TxnAction.buy else gross - fee
+    cash_currency = txn.cash_currency
+    if cash_currency is not None and cash_currency != txn.currency:
+        if txn.fx_rate is None:
+            return None
+        net *= float(txn.fx_rate)
+    return net
+
+
+def build_transaction_facts(
+    session: Session,
+    user: User,
+    date_from: str,
+    date_to: str,
+    label: str,
+    to_cny: Dict[Currency, float],
+) -> str:
+    """窗口内交易流水事实块；只做精确汇总，缺失值显式标注。
+
+    买卖金额按结算币种统计，不同币种不跨币种相加；另给一行 CNY 折算合计
+    供「整体操作」评价使用。
+    """
+    txns = [
+        t for t in session.exec(
+            select(Transaction).where(
+                Transaction.user_id == user.id,
+                Transaction.date >= date_from,
+                Transaction.date <= date_to,
+            )
+        ).all()
+    ]
+    platforms = {
+        p.id: p.name
+        for p in session.exec(select(Platform).where(Platform.user_id == user.id)).all()
+    }
+    lines = [f"## 交易流水（{date_from} 至 {date_to}，{label}；以今天为锚点）"]
+    lines.append(
+        "- 数据来自交易记录；金额为结算币种；手填净额优先于「量×价±费」；"
+        "缺失值显式标注，不补 0。"
+    )
+    if not txns:
+        lines.append(f"- 该窗口内没有交易记录（{date_from} 至 {date_to}）。")
+        return "\n".join(lines)
+
+    trade_actions = (TxnAction.buy, TxnAction.sell, TxnAction.adjust, TxnAction.dividend)
+    cash_actions = (TxnAction.deposit, TxnAction.withdraw, TxnAction.cash_adjust)
+    trades = sorted(
+        [t for t in txns if t.action in trade_actions],
+        key=lambda t: (t.date or "", t.id or 0),
+    )
+    cash_rows = [t for t in txns if t.action in cash_actions]
+    if not trades:
+        lines.append("- 该窗口内只有入金/出金或现金校准，没有买卖与分红记录。")
+    else:
+        lines.append(f"- 窗口内共 {len(trades)} 笔交易记录（不含入金/出金）。")
+
+    groups: Dict[tuple, Dict[str, Any]] = {}
+    for t in trades:
+        currency = _enum_value(t.cash_currency or t.currency)
+        key = ((t.symbol or "").strip().upper(), currency)
+        g = groups.get(key)
+        if g is None:
+            g = {
+                "symbol": (t.symbol or "").strip().upper(),
+                "name": (t.name or "").strip(),
+                "currency": currency,
+                "actions": {},
+            }
+            groups[key] = g
+        action = _enum_value(t.action)
+        net = _txn_net(t)
+        a = g["actions"].setdefault(
+            action, {"count": 0, "qty": 0.0, "qty_missing": False,
+                     "amount": 0.0, "amount_missing": False, "fee": 0.0, "rows": []},
+        )
+        a["count"] += 1
+        if t.quantity is None:
+            a["qty_missing"] = True
+        else:
+            a["qty"] += float(t.quantity)
+        if net is None:
+            a["amount_missing"] = True
+        else:
+            a["amount"] += net
+        a["fee"] += float(t.fee or 0.0)
+        a["rows"].append((t, net))
+
+    action_label = {
+        "buy": "买入", "sell": "卖出", "adjust": "持仓校准", "dividend": "分红/利息",
+    }
+    for g in groups.values():
+        title = g["symbol"] or g["name"] or "未知标的"
+        lines.append("")
+        head = f"### {title}"
+        if g["name"] and g["name"] != title:
+            head += f" · {g['name']}"
+        lines.append(head + f" · {g['currency']}")
+        for action in ("buy", "sell", "adjust", "dividend"):
+            a = g["actions"].get(action)
+            if not a:
+                continue
+            label_text = action_label.get(action, action)
+            if action == "adjust":
+                last = a["rows"][-1][0]
+                parts = [f"{label_text} {a['count']} 笔"]
+                if last.quantity is None:
+                    parts.append("校准后数量缺失")
+                else:
+                    parts.append(f"校准后数量 {_qty(float(last.quantity))} 股")
+                if last.price is not None:
+                    parts.append(f"均价 {_money(float(last.price), _enum_value(last.currency))}")
+                if a["amount_missing"]:
+                    parts.append("参考金额未知")
+                lines.append("- " + "，".join(parts))
+            else:
+                parts = [f"{label_text} {a['count']} 笔"]
+                if action != "dividend":
+                    if a["qty_missing"]:
+                        parts.append(f"合计 {_qty(a['qty'])} 股（部分数量缺失）")
+                    elif a["qty"]:
+                        parts.append(f"合计 {_qty(a['qty'])} 股")
+                if a["amount_missing"]:
+                    parts.append(f"金额 {_money(a['amount'], g['currency'])}（部分金额缺失）")
+                else:
+                    parts.append(f"金额 {_money(a['amount'], g['currency'])}")
+                if a["fee"]:
+                    parts.append(f"手续费 {_money(a['fee'], g['currency'])}")
+                lines.append("- " + "，".join(parts))
+
+            rows = a["rows"]
+            omitted = max(0, len(rows) - TXN_DETAIL_LIMIT)
+            for t, net in rows[omitted:]:
+                acct = platforms.get(t.platform_id, f"#{t.platform_id}")
+                bits = [f"{t.date} {label_text}"]
+                if t.action == TxnAction.adjust:
+                    bits.append("数量缺失" if t.quantity is None else f"{_qty(float(t.quantity))} 股")
+                    if t.price is not None:
+                        bits.append(f"@ 均价 {_money(float(t.price), _enum_value(t.currency))}")
+                elif t.action == TxnAction.dividend:
+                    if t.quantity is not None:
+                        bits.append(f"{_qty(float(t.quantity))} 份/股")
+                else:
+                    if t.quantity is None:
+                        bits.append("数量缺失")
+                    else:
+                        bits.append(f"{_qty(float(t.quantity))} 股")
+                    if t.price is not None:
+                        bits.append(f"@ {_money(float(t.price), _enum_value(t.currency))}")
+                if net is None:
+                    bits.append("金额未知")
+                elif t.action == TxnAction.adjust:
+                    bits.append(f"参考金额 {_money(net, g['currency'])}（非现金流）")
+                else:
+                    bits.append(f"= {_money(net, g['currency'])}")
+                if t.fee:
+                    bits.append(f"费 {_money(float(t.fee), _enum_value(t.currency))}")
+                bits.append(f"账户：{acct}")
+                lines.append("  - " + "，".join(bits))
+            if omitted:
+                lines.append(f"  - （另有 {omitted} 笔较早记录未逐条列出，已计入上方汇总）")
+
+    if cash_rows:
+        deposits = [t for t in cash_rows if _enum_value(t.action) == "deposit"]
+        withdraws = [t for t in cash_rows if _enum_value(t.action) == "withdraw"]
+        bits = [f"另含现金流水 {len(cash_rows)} 笔（不计入买卖统计）"]
+        if deposits:
+            bits.append(f"入金 {len(deposits)} 笔")
+        if withdraws:
+            bits.append(f"出金 {len(withdraws)} 笔")
+        lines.append("")
+        lines.append("- " + "；".join(bits) + "。")
+
+    total_cny = 0.0
+    complete = True
+    saw_buy = False
+    for g in groups.values():
+        buy = g["actions"].get("buy")
+        if not buy:
+            continue
+        saw_buy = True
+        rate = to_cny.get(Currency(g["currency"]), None)
+        if rate is None or buy["amount_missing"]:
+            complete = False
+            continue
+        total_cny += buy["amount"] * rate
+    if saw_buy:
+        lines.append("")
+        if complete and total_cny:
+            lines.append(
+                f"- 买入金额合计约 {total_cny:,.2f} CNY（按当前汇率折算，仅用于看总投入规模）。"
+            )
+        else:
+            lines.append(
+                "- 买入金额跨币种合计：存在缺失金额或未知汇率，未给出折算合计。"
+            )
+    comparison = _buy_vs_latest_lines(session, user, groups)
+    if comparison:
+        lines.append("")
+        lines.append("### 窗口内买入标的的现价对照（后端计算，勿重算）")
+        lines.extend(comparison)
+    lines.append(
+        "- 本块只描述「发生了什么」，不评价决策质量；评价要求见提示词。"
+    )
+    return "\n".join(lines)
+
+
+def _buy_vs_latest_lines(
+    session: Session,
+    user: User,
+    groups: Dict[tuple, Dict[str, Any]],
+) -> List[str]:
+    """窗口内买入均价 vs 当前持仓最新价，供「买得怎么样」评价引用。
+
+    只比较有数量、有成交价的买入；取不到现价就不出现该项。
+    """
+    prices: Dict[tuple, Tuple[float, Optional[datetime]]] = {}
+    for h in session.exec(
+        select(Holding).where(
+            Holding.user_id == user.id, Holding.status == HoldingStatus.open,
+        )
+    ).all():
+        symbol = (h.symbol or "").strip().upper()
+        if not symbol or h.current_price is None:
+            continue
+        key = (symbol, _enum_value(h.currency))
+        prices[key] = (float(h.current_price), h.price_updated_at)
+
+    lines: List[str] = []
+    for key, g in groups.items():
+        buy = g["actions"].get("buy")
+        if not buy:
+            continue
+        # 跨币种结算时成交价是计价币种、金额是结算币种，直接比会混币种。
+        if any(t.cash_currency is not None and t.cash_currency != t.currency
+               for t, _ in buy["rows"]):
+            continue
+        qty = 0.0
+        notional = 0.0
+        usable = True
+        for t, _net in buy["rows"]:
+            if t.quantity is None or t.price is None:
+                usable = False
+                break
+            qty += float(t.quantity)
+            notional += float(t.quantity) * float(t.price)
+        if not usable or qty <= 0:
+            continue
+        latest_entry = prices.get(key)
+        if latest_entry is None:
+            continue
+        latest, quoted_at = latest_entry
+        avg = notional / qty
+        if avg <= 0:
+            continue
+        change = (latest / avg - 1) * 100
+        at_text = f"，行情时间 {quoted_at.isoformat()}Z" if quoted_at else "，行情时间未知"
+        lines.append(
+            f"- {g['symbol'] or g['name']} · {g['currency']}："
+            f"买入均价 {_money(avg, g['currency'])}，最新价 {_money(latest, g['currency'])}"
+            f"{at_text}，较买入均价 {change:+.2f}%（未计费用，不是已实现收益）"
+        )
+    return lines
+
+
 def refresh_quotes(session: Session, holdings: List[Holding]) -> Dict[str, Any]:
     """只刷新给定持仓中过期的行情；单条失败保留旧价，不抛异常。"""
     now = datetime.utcnow()
@@ -573,6 +1016,21 @@ def build_chat_context(
     facts = build_symbol_facts(holdings, platforms, display_currency, to_cny, refresh_summary)
     scenario = build_scenario_facts(referenced, target_price)
     account = build_account_context(session, user, display_currency, compact=True)
+    txn_md = ""
+    # 短追问（「整体评价一下」）沿用上一轮的流水窗口，避免重新落到默认 30 天。
+    txn_question = question
+    if (
+        not is_transaction_question(question, referenced=len(referenced))
+        and context_hint
+        and len((question or "").strip()) <= 40
+        and is_transaction_question(context_hint)
+    ):
+        txn_question = context_hint
+    if is_transaction_question(txn_question, referenced=len(referenced)):
+        date_from, date_to, label = resolve_txn_window(txn_question)
+        txn_md = build_transaction_facts(
+            session, user, date_from, date_to, label, to_cny,
+        )
     now = datetime.utcnow()
     data_as_of = (
         f"{now:%Y-%m-%d %H:%M} UTC（行情刷新：成功 {refresh_summary['refreshed']}，"
@@ -588,4 +1046,5 @@ def build_chat_context(
         held_pairs=held_pairs,
         all_holdings=holdings,
         scenario_md=scenario,
+        txn_md=txn_md,
     )

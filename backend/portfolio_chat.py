@@ -221,7 +221,10 @@ def _suggestions(session: Session, user: User) -> List[str]:
             Currency(portfolio_chat_context._enum_value(h.currency)), 1.0
         )
     top = sorted(totals.values(), key=lambda e: e["mv"], reverse=True)[:3]
-    return [f"{e['name']} 总股数与总成本是多少？" for e in top]
+    return [
+        "我过去一周买了什么，整体操作怎么样？",
+        *[f"{e['name']} 总股数与总成本是多少？" for e in top],
+    ]
 
 
 def status(session: Session, user: User) -> Dict[str, Any]:
@@ -473,6 +476,9 @@ def _run_answer(
             or price_question
             or target_price is not None
             or any(term in question for term in QUANT_TERMS)
+            or portfolio_chat_context.is_transaction_question(
+                question, referenced=len(chat_ctx.referenced_holdings)
+            )
         )
         effective_search = requested and search_supported and wants_news and not is_quant
         skipped_lookup = requested and not effective_search
@@ -514,6 +520,7 @@ def _run_answer(
             retrieval_md=retrieval_md,
             market_quotes_md=market_quotes_md,
             scenario_md=chat_ctx.scenario_md,
+            txn_md=chat_ctx.txn_md,
             use_web_search=requested,
             search_supported=search_supported,
             search_skipped=skipped_lookup,
