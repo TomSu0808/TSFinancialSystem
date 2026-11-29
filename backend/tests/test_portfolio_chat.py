@@ -430,6 +430,13 @@ def test_extract_target_price():
     assert ctx.extract_target_price("平均成本多少钱") is None
 
 
+def test_extract_target_price_without_currency_word():
+    # 真实用户措辞：价格后直接跟「一股」，没有「美元/美金」单位。
+    assert ctx.extract_target_price("如果英伟达涨到了210 一股，我会总盈利多少钱") == 210.0
+    assert ctx.extract_target_price("如果英伟达涨到了210，我会总盈利多少钱") == 210.0
+    assert ctx.extract_target_price("英伟达每股210能赚多少") == 210.0
+
+
 def test_scenario_facts_computed_server_side(session, user):
     p = _platform(session, user, "账户")
     h = _holding(
@@ -493,6 +500,45 @@ def test_quant_followup_never_searches(session, user, monkeypatch):
     assert searches == []  # 量化/情景追问不联网
     assert "情景测算" in captured["prompt"]
     assert "14,000.00 USD（+140.00%）" in captured["prompt"]
+
+
+def test_scenario_by_chinese_nickname_matches_english_holding_name(session, user):
+    # 真实数据里持仓名常是英文（NVIDIA Corp），用户却用中文名提问。
+    p = _platform(session, user, "账户")
+    nvda = _holding(
+        session, user, p, symbol="NVDA", name="NVIDIA Corp",
+        quantity=100, cost_price=100, current_price=150,
+        price_updated_at=datetime.utcnow(),
+    )
+    matched = ctx.holdings_for_resolved_symbols(
+        _all_holdings(session), [{"symbol": "NVDA", "markets": ["US"]}],
+    )
+    assert [h.id for h in matched] == [nvda.id]
+    facts = ctx.build_scenario_facts(matched, 210.0)
+    assert "11,000.00 USD（+110.00%）" in facts
+
+
+def test_scenario_by_chinese_nickname_reaches_prompt(session, user, monkeypatch):
+    # 用户原话：中文名 + 「210 一股」不带币种，持仓名却是英文。
+    p = _platform(session, user, "账户")
+    _holding(
+        session, user, p, symbol="NVDA", name="NVIDIA Corp",
+        quantity=100, cost_price=100, current_price=150,
+        price_updated_at=datetime.utcnow(),
+    )
+    captured = {}
+    _fake_provider(monkeypatch, captured)
+    monkeypatch.setattr(
+        portfolio_chat.ai_client, "complete_text",
+        lambda *args, **kwargs: '{"items":[{"name":"英伟达","market":"US","symbol":"NVDA"}]}',
+    )
+    message = portfolio_chat.start_question(
+        session, user, "如果英伟达涨到了210 一股，我会总盈利多少钱",
+        False, Currency.CNY, run_inline=True,
+    )
+    assert message.status == "completed"
+    assert "情景测算" in captured["prompt"]
+    assert "11,000.00 USD（+110.00%）" in captured["prompt"]
 
 
 def test_news_question_still_searches(session, user, monkeypatch):

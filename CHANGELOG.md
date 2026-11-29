@@ -18,6 +18,19 @@
 
 <!-- 在下面这条横线下方追加新记录，保持最新在最上 -->
 
+## [修复] - 2026-11-29 情景测算支持「210 一股」写法，并能用中文名匹配英文持仓
+
+### 类型：🐛修复
+
+- **改了什么**：
+  1. `extract_target_price` 新增「涨到了 / 涨至 / 跌至」「每股 N」「N 一股 / N 每股」这几种写法。此前必须带「美元/美金/USD/刀/块」才能取到目标价，用户问「如果英伟达涨到了210 一股，我会总盈利多少钱」时解析结果为 `None`。
+  2. `build_chat_context` 在目标价已解析、但按名称匹配不到持仓时，调用一次标的解析把中文名（英伟达）换成代码（NVDA），再用 `holdings_for_resolved_symbols` 反查持仓。此前持仓名多为导入时的英文名（如 NVIDIA Corp），中文名提问会匹配为空。
+- **为什么**：任一环节为空，`build_scenario_facts` 都返回空字符串，prompt 里就没有「情景测算」事实块；而硬性规则第 1 条禁止模型自行换算，所以回答只能拒答并罗列当前持仓，无法给出该目标价下的盈利。原测试只覆盖「240美元一股」+ 持仓名同为中文的情况，因此两层都没被发现。
+- **影响范围**：`backend/portfolio_chat_context.py`（`extract_target_price`、新增 `holdings_for_resolved_symbols`、`build_chat_context` 新增 `resolve_missing` 参数）、`backend/portfolio_chat.py`（传入 `resolve_missing`）、`backend/tests/test_portfolio_chat.py`（新增 3 项）。
+- **注意事项**：无数据库结构变化，后端重启生效。中文名反查仅在「有目标价且名称未命中」时触发一次，不会给普通提问增加模型调用。全量后端测试 484 项通过。
+
+---
+
 ## [功能] - 2026-11-27 全账户问答支持交易流水与操作回顾
 
 ### 类型：✨新增

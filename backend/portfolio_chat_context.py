@@ -7,7 +7,7 @@ import os
 import re
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
 from sqlmodel import Session, select
@@ -79,6 +79,32 @@ def collect_referenced_holdings(question: str, holdings: List[Holding]) -> List[
         if hit:
             matched.append(h)
     return matched
+
+
+def holdings_for_resolved_symbols(
+    holdings: List[Holding],
+    resolved: List[Dict[str, Any]],
+) -> List[Holding]:
+    """把已解析的 (market, symbol) 映射回持仓。
+
+    持仓名常是导入时的英文名（如 NVIDIA Corp），用户却用中文名（英伟达）提问；
+    按名称匹配会落空，需要先解析出代码再反查持仓，情景测算才有标的可算。
+    """
+    pairs = set()
+    for item in resolved or []:
+        symbol = str(item.get("symbol") or "").upper().strip()
+        if not symbol:
+            continue
+        markets = item.get("markets") or ([item["market"]] if item.get("market") else [])
+        for market in markets:
+            pairs.add((str(market or "").upper(), symbol))
+    if not pairs:
+        return []
+    return [
+        h for h in holdings
+        if h.status == HoldingStatus.open
+        and (_enum_value(h.market), (h.symbol or "").upper()) in pairs
+    ]
 
 
 def is_holdings_lookup(question: str, referenced: List[Holding]) -> bool:
@@ -235,9 +261,12 @@ def extract_target_price(question: str) -> Optional[float]:
     if not any(hint in q for hint in SCENARIO_HINTS):
         return None
     patterns = (
-        r"(?:涨到|跌到|达到|变成|目标价(?:是|为)?|到)\s*\$?\s*(\d+(?:\.\d+)?)",
+        r"(?:涨到|跌到|涨至|跌至|达到|变成|目标价(?:是|为)?|到)\s*了?\s*\$?\s*(\d+(?:\.\d+)?)",
         r"\$\s*(\d+(?:\.\d+)?)",
+        r"每股\s*\$?\s*(\d+(?:\.\d+)?)",
         r"(\d+(?:\.\d+)?)\s*(?:美元|美金|USD|刀|块)(?:\s*(?:/股|每股|一股))?",
+        # 「210 一股」这类不带币种单位、只跟「一股/每股」的口语写法。
+        r"(\d+(?:\.\d+)?)\s*(?:/股|每股|一股)",
     )
     for pattern in patterns:
         for match in re.finditer(pattern, q, re.I):
@@ -992,6 +1021,7 @@ def build_chat_context(
     display_currency: Currency,
     context_hint: str = "",
     target_price: Optional[float] = None,
+    resolve_missing: Optional[Callable[[], List[Dict[str, Any]]]] = None,
 ) -> ChatContext:
     holdings = list(
         session.exec(select(Holding).where(Holding.user_id == user.id)).all()
@@ -1001,6 +1031,9 @@ def build_chat_context(
         for p in session.exec(select(Platform).where(Platform.user_id == user.id)).all()
     }
     referenced = collect_referenced_holdings(question, holdings)
+    # 中文名对不上英文持仓名时，先用模型解析出代码再反查持仓，情景测算才有标的。
+    if not referenced and target_price is not None and resolve_missing:
+        referenced = holdings_for_resolved_symbols(holdings, resolve_missing())
     # 短追问（如「不扣税」「平均成本多少」）沿用上一轮提到的标的，避免丢掉上下文。
     if not referenced and context_hint and len((question or "").strip()) <= 40:
         referenced = collect_referenced_holdings(context_hint, holdings)

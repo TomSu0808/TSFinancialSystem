@@ -429,6 +429,12 @@ def _run_answer(
         chat_ctx = portfolio_chat_context.build_chat_context(
             session, user, question, display_currency,
             context_hint=context_hint, target_price=target_price,
+            resolve_missing=(
+                (lambda: _resolve_instruments(
+                    question, provider, model, api_key, base_url
+                ))
+                if RESOLVE_INSTRUMENTS and target_price is not None else None
+            ),
         )
         # 未持有的标的也可以现查行情；中文名先由模型解析成代码，价格仍只来自行情接口。
         price_question = portfolio_chat_context.is_price_question(question)
