@@ -159,11 +159,12 @@ export default function BenchmarkChart({ range, currency }) {
           itemStyle: { color: colors[s.key] },
           emphasis: { focus: 'series', lineStyle: { width: 3 } },
           data: values,
-          // 0% 是真实阈值（跑赢/跑输的分界），用虚线基准线标出。
+          // 0% 是跑赢/跑输的分界。y 轴刻度已经写着 0%，这里只画线不再加文字标注，
+          // 否则标注会压在起点附近的曲线上。
           markLine: s.key === visible[0]?.key
             ? {
                 silent: true, symbol: 'none',
-                label: { formatter: '0%', position: 'insideEndTop', color: AXIS_TEXT, fontSize: 11 },
+                label: { show: false },
                 lineStyle: { color: 'rgba(128,128,128,0.5)', type: 'dashed', width: 1 },
                 data: [{ yAxis: 0 }],
               }
@@ -181,7 +182,7 @@ export default function BenchmarkChart({ range, currency }) {
 
   return (
     <Card
-      loading={loading && !data}
+      loading={loading || (!data && !error)}
       title="收益对比"
       extra={<Text type="secondary" style={{ fontSize: 12 }}>区间起点 = 0%</Text>}
     >
@@ -189,7 +190,7 @@ export default function BenchmarkChart({ range, currency }) {
         <Alert type="warning" showIcon message={`指数对比加载失败：${error}`} />
       ) : noData ? (
         <Empty description={data?.message || '暂无数据'} />
-      ) : (
+      ) : !data ? null : (
         <Space direction="vertical" size={12} style={{ display: 'flex' }}>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
             {ordered.map((s) => {
@@ -203,11 +204,18 @@ export default function BenchmarkChart({ range, currency }) {
                 marginInlineEnd: 0,
                 border: `1px solid ${checked ? colors[s.key] : token.colorBorder}`,
                 borderRadius: 20,
-                padding: isMobile ? '6px 14px' : '2px 10px',
-                fontSize: isMobile ? 13 : undefined,
-                font: 'inherit',
+                padding: isMobile ? '5px 11px' : '2px 10px',
+                // 原生 button 默认样式：只覆盖字体族，字号/字重单独给，
+                // 不能用 font 简写（会盖掉下面的 fontSize）
+                fontFamily: 'inherit',
+                fontSize: isMobile ? 12 : 13,
+                fontWeight: 400,
+                lineHeight: 1.4,
                 color: 'inherit',
                 textAlign: 'left',
+                cursor: 'pointer',
+                WebkitTapHighlightColor: 'transparent',
+                touchAction: 'manipulation',
                 background: checked ? `${colors[s.key]}${isDark ? '26' : '14'}` : 'transparent',
               }
               const dot = (
@@ -258,11 +266,11 @@ export default function BenchmarkChart({ range, currency }) {
               )
             })}
           </div>
-          {visible.length ? (
-            <ReactECharts option={option} style={{ height: isMobile ? 260 : 320 }} notMerge />
-          ) : (
-            <Empty description="请至少选择一个对比项" />
-          )}
+                  {visible.length ? (
+                    <ReactECharts option={option} style={{ height: isMobile ? 260 : 320 }} notMerge />
+                  ) : (
+                    <Empty description="请至少选择一个对比项" />
+                  )}
           <Text type="secondary" style={{ fontSize: 11, display: 'block' }}>
             {`「我的资产」按${CURRENCY_LABEL[currency] || currency}口径；所有曲线按区间起点归零显示涨跌幅；`}
             指数按本币计价（美股美元 / 港股港币 / A 股人民币），未折算历史汇率。
