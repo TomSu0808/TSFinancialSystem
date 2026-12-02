@@ -191,41 +191,70 @@ export default function BenchmarkChart({ range, currency }) {
         <Empty description={data?.message || '暂无数据'} />
       ) : (
         <Space direction="vertical" size={12} style={{ display: 'flex' }}>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: isMobile ? 8 : 8 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
             {ordered.map((s) => {
               const checked = selected.includes(s.key)
               const ret = periodReturn(s)
-              return (
-                <Tag.CheckableTag
-                  key={s.key}
-                  checked={checked}
-                  onChange={() => toggle(s.key)}
+              const chipStyle = {
+                display: 'inline-flex',
+                alignItems: 'center',
+                // 触控目标 ≥ 40px 高，避免手机上点不中
+                minHeight: isMobile ? 40 : 30,
+                marginInlineEnd: 0,
+                border: `1px solid ${checked ? colors[s.key] : token.colorBorder}`,
+                borderRadius: 20,
+                padding: isMobile ? '6px 14px' : '2px 10px',
+                fontSize: isMobile ? 13 : undefined,
+                font: 'inherit',
+                color: 'inherit',
+                textAlign: 'left',
+                background: checked ? `${colors[s.key]}${isDark ? '26' : '14'}` : 'transparent',
+              }
+              const dot = (
+                <span
                   style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    // 触控目标 ≥ 40px 高，避免手机上点不中
-                    minHeight: isMobile ? 40 : 30,
-                    marginInlineEnd: 0,
-                    border: `1px solid ${checked ? colors[s.key] : token.colorBorder}`,
-                    borderRadius: 20,
-                    padding: isMobile ? '6px 14px' : '2px 10px',
-                    fontSize: isMobile ? 13 : undefined,
-                    background: checked ? `${colors[s.key]}${isDark ? '26' : '14'}` : 'transparent',
+                    display: 'inline-block', width: 8, height: 8, borderRadius: 4, marginRight: 6,
+                    background: checked ? colors[s.key] : token.colorTextQuaternary,
                   }}
-                >
-                  <span
-                    style={{
-                      display: 'inline-block', width: 8, height: 8, borderRadius: 4, marginRight: 6,
-                      background: checked ? colors[s.key] : token.colorTextQuaternary,
-                    }}
-                  />
-                  {s.name}
-                  {ret !== null && (
-                    <span style={{ marginLeft: 6, fontVariantNumeric: 'tabular-nums', opacity: 0.75 }}>
-                      {fmtPct(ret)}
-                    </span>
-                  )}
-                </Tag.CheckableTag>
+                />
+              )
+              return (
+                // 手机上改用原生 button：CheckableTag 在移动端是 span 上的 onClick，
+                // 键盘与读屏器都拿不到开关语义和按压反馈。
+                isMobile ? (
+                  <button
+                    key={s.key}
+                    type="button"
+                    role="switch"
+                    aria-checked={checked}
+                    aria-label={`${s.name}${ret !== null ? ` 区间收益 ${fmtPct(ret)}` : ''}`}
+                    onClick={() => toggle(s.key)}
+                    style={{ ...chipStyle, cursor: 'pointer', WebkitTapHighlightColor: 'transparent' }}
+                  >
+                    {dot}
+                    {s.name}
+                    {ret !== null && (
+                      <span style={{ marginLeft: 6, fontVariantNumeric: 'tabular-nums', opacity: 0.75 }}>
+                        {fmtPct(ret)}
+                      </span>
+                    )}
+                  </button>
+                ) : (
+                  <Tag.CheckableTag
+                    key={s.key}
+                    checked={checked}
+                    onChange={() => toggle(s.key)}
+                    style={chipStyle}
+                  >
+                    {dot}
+                    {s.name}
+                    {ret !== null && (
+                      <span style={{ marginLeft: 6, fontVariantNumeric: 'tabular-nums', opacity: 0.75 }}>
+                        {fmtPct(ret)}
+                      </span>
+                    )}
+                  </Tag.CheckableTag>
+                )
               )
             })}
           </div>
