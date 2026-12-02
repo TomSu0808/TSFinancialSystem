@@ -18,6 +18,21 @@
 
 <!-- 在下面这条横线下方追加新记录，保持最新在最上 -->
 
+## [功能] - 2026-12-02 投资总览新增「收益对比」：我的资产 vs 标普500 / 纳指 / 恒生科技 / 上证
+
+### 类型：✨新增
+
+- **改了什么**：
+  1. 「总资产走势」下方新增「收益对比」卡片。资产与四条指数按区间起点归零成涨跌幅同图显示，标签可逐个勾选/取消（选择存 localStorage，按用户区分）；时间范围复用上方走势的区间选择器。
+  2. 新增 `GET /api/snapshots/benchmarks?range=&currency=`：取当前用户快照 + 腾讯历史日线，统一换算成「相对起点 %」。起点 = 我的首个净值日与各指数最早可用日中较晚者，保证同时可比且不随勾选变化。指数按净值日向前填充。
+  3. 新增 `backend/index_provider.py`：A 股/港股走 `fqkline`、美股走 `usfqkline`（美股指数在 `fqkline` 只返回当日一根）。日线进程内缓存 1 小时，单条指数失败只降级为「暂不可用」并写 warnings。
+  4. 图表跟随 antd 深色算法切换浅/深色板（两套均已跑 dataviz 调色板校验）；0% 画基准线，图例标签直接显示区间收益。
+- **为什么**：原走势图只能看资产绝对值，无法回答「这段时间我的资产比指数涨得好还是差」。
+- **影响范围**：`backend/index_provider.py`（新）、`backend/routers/snapshots.py`、`backend/tests/test_benchmarks.py`（新，8 项）、`frontend/src/components/BenchmarkChart.jsx`（新）、`frontend/src/pages/Dashboard.jsx`、`frontend/src/api/index.js`、`docs/daily-pnl-and-portfolio-analysis.md`。
+- **注意事项**：无数据库结构变化，后端重启生效。指数按本币计价，未折算历史汇率；腾讯美股指数历史约 5 年，更早的净值不纳入对比。全量后端测试 492 项通过。
+
+---
+
 ## [修复] - 2026-11-29 情景测算支持「210 一股」写法，并能用中文名匹配英文持仓
 
 ### 类型：🐛修复

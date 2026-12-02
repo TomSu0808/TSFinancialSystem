@@ -132,6 +132,8 @@ export const deleteNote = (id) => client.delete(`/notes/${id}`).then((r) => r.da
 // ---- 净值走势 ----
 export const getSnapshots = (params = {}) =>
   client.get('/snapshots', { params }).then((r) => r.data)
+export const getBenchmarks = (params = {}) =>
+  client.get('/snapshots/benchmarks', { params }).then((r) => r.data)
 
 // ---- 全账户 AI 分析摘要 ----
 export const getPortfolioSummary = () =>

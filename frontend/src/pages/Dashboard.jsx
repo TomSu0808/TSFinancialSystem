@@ -17,6 +17,7 @@ import { CURRENCY_SYMBOL, CURRENCY_LABEL, ASSET_TYPE_LABEL, fmt, isMasked } from
 import { useColorScheme } from '../colorScheme.jsx'
 import DailyPnlDrawer from '../components/DailyPnlDrawer.jsx'
 import PortfolioChat from '../components/PortfolioChat.jsx'
+import BenchmarkChart from '../components/BenchmarkChart.jsx'
 import { useDisplaySettings } from '../displaySettings.jsx'
 
 function MetricCard({ label, value, sub, tone }) {
@@ -669,6 +670,8 @@ export default function Dashboard({ autoRefresh = false }) {
           </>
         )}
       </Card>
+
+      <BenchmarkChart range={snapRange} currency={displayCurrency} />
 
       <Row gutter={[16, 16]}>
         <Col xs={24} md={8}>

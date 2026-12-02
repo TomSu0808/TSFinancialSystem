@@ -1,4 +1,4 @@
-"""净值快照查询：供总资产走势图（按用户隔离）。"""
+"""净值快照查询：供总资产走势图、收益对比图（按用户隔离）。"""
 import calendar
 import json
 from datetime import date, datetime, timedelta
@@ -7,6 +7,7 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlmodel import Session, select
 
+import index_provider
 from auth import get_current_user
 from database import get_session
 from models import Snapshot, User, DailyPnl, Currency
@@ -65,6 +66,61 @@ def _valid_day(value):
         return bool(value) and date.fromisoformat(value).isoformat() == value
     except (ValueError, TypeError):
         return False
+
+
+@router.get("/benchmarks")
+def benchmarks(
+    range_key: str = Query("6m", alias="range", description="时间范围：max/1y/6m/3m/1m/1w"),
+    currency: Currency = Query(Currency.CNY, description="我的资产用哪个币种口径"),
+    session: Session = Depends(get_session),
+    user: User = Depends(get_current_user),
+):
+    """我的资产 vs 主要指数的涨跌幅对比（区间内各自归零）。
+
+    指数取腾讯历史日线（本币计价，不做历史汇率折算）；
+    某一指数抓取失败只影响它自己，返回 warnings 而不整体报错。
+    """
+    if range_key not in RANGE_KEYS:
+        raise HTTPException(400, f"非法 range：{range_key}，可选 {', '.join(RANGE_KEYS)}")
+
+    today = datetime.utcnow().date()
+    stmt = select(Snapshot).where(Snapshot.user_id == user.id, Snapshot.day <= today.isoformat())
+    since = _range_start(range_key, today)
+    if since is not None:
+        stmt = stmt.where(Snapshot.day >= since)
+    rows = [r for r in session.exec(stmt.order_by(Snapshot.day)).all() if _valid_day(r.day)]
+
+    value_key = "total_cny" if currency == Currency.CNY else "total_usd"
+    asset_points = [
+        {"day": r.day, "value": getattr(r, value_key) or 0.0} for r in rows
+    ]
+    if len(asset_points) < 2:
+        return {
+            "range": range_key,
+            "currency": currency.value,
+            "start_day": None,
+            "asset_first_day": asset_points[0]["day"] if asset_points else None,
+            "series": [],
+            "warnings": [],
+            "message": "至少需要 2 个净值点才能做对比",
+        }
+
+    count = index_provider.bars_needed(asset_points[0]["day"])
+    index_series, warnings = index_provider.fetch_many(
+        list(index_provider.INDEX_SPECS.keys()), count
+    )
+    result = index_provider.build_comparison(
+        asset_points, index_series, index_provider.index_meta()
+    )
+    return {
+        "range": range_key,
+        "currency": currency.value,
+        "start_day": result["start_day"],
+        "asset_first_day": asset_points[0]["day"],
+        "series": result["series"],
+        "warnings": warnings,
+        "message": result["message"],
+    }
 
 
 @router.get("/daily-pnl")
