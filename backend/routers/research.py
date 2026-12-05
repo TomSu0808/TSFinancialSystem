@@ -1,5 +1,6 @@
 """投研工作台路由：模板、研究任务、报告、追问、更新、跟踪事项（按用户隔离）。"""
 import json
+import logging
 import re
 from datetime import datetime
 from typing import Any, Dict, List, Optional
@@ -28,6 +29,7 @@ from threading import Lock
 from ai_client import AIServiceNotConfigured
 
 router = APIRouter(prefix="/api/research", tags=["research"])
+logger = logging.getLogger(__name__)
 _launches = set()
 _launch_guard = Lock()
 
@@ -83,8 +85,9 @@ def create_run(
         raise HTTPException(400, str(exc))
     except PermissionError as exc:
         raise HTTPException(404, str(exc))
-    except Exception as exc:
-        raise HTTPException(500, f"研究任务启动失败：{str(exc)[:500]}")
+    except Exception:
+        logger.exception("研究任务启动失败 user_id=%s", user.id)
+        raise HTTPException(500, "研究任务启动失败，请稍后重试或联系管理员")
     finally:
         with _launch_guard:
             _launches.discard(user.id)

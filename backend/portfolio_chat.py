@@ -73,10 +73,14 @@ def _resolve_key(session: Session, user: User) -> Tuple[Optional[str], str, Opti
                 f"当前 AI Key 的 Provider（{key.provider}）已停用；"
                 f"仅支持 {' / '.join(ai_client.SUPPORTED_PROVIDERS)}"
             )
+        try:
+            base_url = ai_client.validate_base_url(key.base_url)
+        except ValueError as exc:
+            raise RuntimeError(f"AI Key 的 base_url 不被允许：{exc}")
         return (
             decrypt_secret(key.encrypted_api_key),
             provider,
-            key.base_url,
+            base_url,
             ai_client.choose_model(provider, key.default_model),
         )
     if not ALLOW_SYSTEM_AI_FALLBACK:

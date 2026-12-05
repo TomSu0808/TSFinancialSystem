@@ -277,9 +277,9 @@ def change_email(
         plain_token = _issue_verification_token(session, user, ip)
         verification_url = send_verification_email(user.email, plain_token)
         dev_verification_url = _dev_url(verification_url)
-    except Exception as exc:
-        logger.error("更改邮箱后发送验证邮件失败 user_id=%s email=%s: %s", user.id, user.email, exc)
-        raise HTTPException(500, f"邮箱已更新，但验证邮件发送失败：{exc}")
+    except Exception:
+        logger.exception("更改邮箱后发送验证邮件失败 user_id=%s email=%s", user.id, user.email)
+        raise HTTPException(500, "邮箱已更新，但验证邮件发送失败，请稍后重试或联系管理员")
 
     return {
         "user": _user_read(user),
@@ -339,9 +339,9 @@ def resend_verification(
         plain_token = _issue_verification_token(session, user, ip)
         verification_url = send_verification_email(user.email, plain_token)
         dev_verification_url = _dev_url(verification_url)
-    except Exception as exc:
-        logger.error("重发验证邮件失败 user_id=%s: %s", user.id, exc)
-        raise HTTPException(500, f"验证邮件发送失败：{exc}")
+    except Exception:
+        logger.exception("重发验证邮件失败 user_id=%s", user.id)
+        raise HTTPException(500, "验证邮件发送失败，请稍后重试或联系管理员")
 
     return {
         "ok": True,

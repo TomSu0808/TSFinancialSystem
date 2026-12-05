@@ -6,10 +6,12 @@ Supported providers (only these two):
   separate DeepSeek Search API (see web_search.py), because the Responses API
   `web_search` tool is only available on deepseek-v4-pro.
 """
+import ipaddress
 import os
 import time
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlsplit
 
 import requests
 
@@ -38,6 +40,59 @@ SUPPORTED_PROVIDERS = ("gpt", "deepseek")
 
 class AIServiceNotConfigured(Exception):
     pass
+
+
+def validate_base_url(base_url: Optional[str]) -> Optional[str]:
+    """校验用户自带 Provider 的 base_url，阻止后端被引去访问内网/本机。
+
+    只允许 https + 公网主机名或公网 IP。主机名这里不做 DNS 解析（见下方
+    residual risk 注释），但 localhost/.local/.internal 与字面量内网 IP 一律拒绝。
+
+    residual risk: 攻击者仍可通过解析到内网 IP 的域名绕过（DNS rebinding）。
+    如需彻底封堵，可在发起请求前解析并校验实际连接的 IP，或改成 Provider 域名白名单。
+    """
+    if base_url is None:
+        return None
+    raw = base_url.strip()
+    if not raw:
+        return None
+
+    parsed = urlsplit(raw)
+    if parsed.scheme != "https":
+        raise ValueError("base_url 必须是 https:// 地址")
+    if parsed.username or parsed.password:
+        raise ValueError("base_url 不允许包含用户名或密码")
+
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    if not host:
+        raise ValueError("base_url 缺少主机名")
+    if (
+        host == "localhost"
+        or host.endswith(".localhost")
+        or host.endswith(".local")
+        or host.endswith(".internal")
+    ):
+        raise ValueError("base_url 不允许指向本机或内网主机")
+
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        # 普通域名：无法在不发 DNS 查询的情况下确认，交给请求阶段。
+        return raw
+
+    if (
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_multicast
+        or ip.is_reserved
+        or ip.is_unspecified
+    ):
+        raise ValueError("base_url 不允许指向内网、回环或保留地址")
+    # 100.64.0.0/10（CGNAT）在旧版 Python 的 is_private 里可能不算私有。
+    if ip.version == 4 and ip in ipaddress.ip_network("100.64.0.0/10"):
+        raise ValueError("base_url 不允许指向运营商级 NAT 地址")
+    return raw
 
 
 def is_supported_provider(provider: Optional[str]) -> bool:

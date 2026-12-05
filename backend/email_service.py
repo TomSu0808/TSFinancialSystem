@@ -16,6 +16,7 @@ from config import (
     EMAIL_ENABLED,
     EMAIL_FROM,
     ENV,
+    EXPOSE_DEV_EMAIL_LINKS,
     SMTP_HOST,
     SMTP_PASSWORD,
     SMTP_PORT,
@@ -90,7 +91,8 @@ def _deliver(to: str, subject: str, body: str) -> None:
 
 
 def should_expose_dev_email_links() -> bool:
-    return not EMAIL_ENABLED and ENV != "production"
+    """只有显式开启、且确实在非生产、未启用 SMTP 时才把链接回传给前端。"""
+    return EXPOSE_DEV_EMAIL_LINKS and not EMAIL_ENABLED and ENV != "production"
 
 
 def send_verification_email(to: str, token: str) -> str:

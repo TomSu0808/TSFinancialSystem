@@ -62,6 +62,11 @@ SMTP_USERNAME = os.getenv("SMTP_USERNAME", "")
 SMTP_PASSWORD = os.getenv("SMTP_PASSWORD", "")
 SMTP_TLS = os.getenv("SMTP_TLS", "false").lower() == "true"
 
+# 是否允许把验证/重置邮件里的链接直接放在 API 响应中，方便本地调试。
+# 默认关闭：一旦开发模式误上公网，响应里的 token 会直接导致账号被接管。
+# 只在明确知道自己在做什么、且仅本机访问时设为 true。
+EXPOSE_DEV_EMAIL_LINKS = os.getenv("EXPOSE_DEV_EMAIL_LINKS", "false").lower() == "true"
+
 
 # ── 自动刷新配置 ──────────────────────────────────────────────────────────────
 # AUTO_REFRESH_ENABLED=true 时启动后台定时任务，每日自动刷新行情/汇率/快照。
@@ -101,6 +106,9 @@ def check_production_config() -> None:
         for var in ("SMTP_HOST", "SMTP_USERNAME", "SMTP_PASSWORD", "EMAIL_FROM"):
             if not os.getenv(var):
                 errors.append(f"{var} 未设置（EMAIL_ENABLED=true 时必须配置）")
+
+    if EXPOSE_DEV_EMAIL_LINKS:
+        errors.append("EXPOSE_DEV_EMAIL_LINKS 在生产环境必须关闭（会泄露重置 token）")
 
     if CORS_ORIGINS == ["*"]:
         # 警告，不强制退出

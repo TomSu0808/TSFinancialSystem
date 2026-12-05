@@ -48,6 +48,13 @@ def _normalize_supported_provider(raw: str) -> str:
     return provider
 
 
+def _validated_base_url(raw: Optional[str]) -> Optional[str]:
+    try:
+        return ai_client.validate_base_url(raw)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
 @router.get("/ai-keys", response_model=List[UserAIKeyRead])
 def list_ai_keys(
     session: Session = Depends(get_session),
@@ -67,6 +74,7 @@ def save_ai_key(
 ):
     """创建或更新当前用户某 provider 的 key（同 provider 只存一条，重复保存则更新）。"""
     provider = _normalize_supported_provider(data.provider)
+    base_url = _validated_base_url(data.base_url)
     encrypted = encrypt_secret(data.api_key)
     last4 = data.api_key[-4:] if len(data.api_key) >= 4 else data.api_key
 
@@ -82,7 +90,7 @@ def save_ai_key(
         existing.encrypted_api_key = encrypted
         existing.key_last4 = last4
         if data.base_url is not None:
-            existing.base_url = data.base_url
+            existing.base_url = base_url
         if data.default_model is not None:
             existing.default_model = data.default_model
         existing.is_default = data.is_default
@@ -96,7 +104,7 @@ def save_ai_key(
             provider=provider,
             encrypted_api_key=encrypted,
             key_last4=last4,
-            base_url=data.base_url,
+            base_url=base_url,
             default_model=data.default_model,
             is_default=data.is_default,
         )
@@ -125,7 +133,7 @@ def update_ai_key(
         key.encrypted_api_key = encrypt_secret(data.api_key)
         key.key_last4 = data.api_key[-4:] if len(data.api_key) >= 4 else data.api_key
     if data.base_url is not None:
-        key.base_url = data.base_url
+        key.base_url = _validated_base_url(data.base_url)
     if data.default_model is not None:
         key.default_model = data.default_model
     if data.is_default is not None:
@@ -179,6 +187,8 @@ def test_ai_key(
             raise HTTPException(400, f"未找到已保存的 {provider} API Key，请先保存后再测试")
         api_key = decrypt_secret(saved.encrypted_api_key)
         base_url = data.base_url or saved.base_url
+
+    base_url = _validated_base_url(base_url)
 
     result = ai_client.test_provider_connection(
         provider=provider,

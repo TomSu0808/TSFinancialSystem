@@ -7,6 +7,10 @@ primary_region = "nrt"
 [build]
 
 [env]
+  # 必须显式声明为 production：否则缺少 SECRET_KEY / APP_ENCRYPTION_KEY 时
+  # 应用会静默使用开发默认值，并且可能把重置链接直接返回给调用者。
+  # 部署前确认：fly secrets list 里已有 SECRET_KEY、APP_ENCRYPTION_KEY。
+  ENV = "production"
   DATA_DIR = "/data"
   AUTO_REFRESH_ENABLED = "true"
   AUTO_REFRESH_TIME = "07:55"

@@ -1,6 +1,7 @@
 """交易及持仓校准记录增删改查，按用户隔离并驱动持仓重算。"""
 import csv
 import io
+import logging
 from datetime import datetime as _dt
 from typing import List, Optional
 
@@ -31,6 +32,7 @@ from position import (recompute_holding, resolve_derived_holding, replay_transac
 from transaction_validation import validate_transaction
 
 router = APIRouter(prefix="/api/transactions", tags=["transactions"])
+logger = logging.getLogger(__name__)
 
 
 def _check_platform(session: Session, platform_id: Optional[int], user: User) -> None:
@@ -409,8 +411,9 @@ async def preview_import(
 
     try:
         rows_raw = _parse_csv_bytes(contents)
-    except Exception as e:
-        raise HTTPException(400, f"CSV 解析失败：{e}")
+    except Exception:
+        logger.exception("CSV 解析失败 user_id=%s", user.id)
+        raise HTTPException(400, "CSV 解析失败，请检查文件格式")
     preview, _ = _build_preview(rows_raw, plat_map, holdings_state)
     return preview
 
@@ -437,8 +440,9 @@ async def commit_import(
 
     try:
         rows_raw = _parse_csv_bytes(contents)
-    except Exception as e:
-        raise HTTPException(400, f"CSV 解析失败：{e}")
+    except Exception:
+        logger.exception("CSV 解析失败 user_id=%s", user.id)
+        raise HTTPException(400, "CSV 解析失败，请检查文件格式")
     preview, all_data = _build_preview(rows_raw, plat_map, holdings_state)
 
     if preview["error_rows"] > 0:

@@ -157,7 +157,8 @@ def _resolve_ai(
     user_base_url: Optional[str] = None
     if user_key:
         user_api_key = decrypt_secret(user_key.encrypted_api_key)
-        user_base_url = user_key.base_url
+        # 拒绝指向内网/本机/非 https 的自定义 base_url，避免服务端被当作 SSRF 跳板。
+        user_base_url = ai_client.validate_base_url(user_key.base_url)
     elif ALLOW_SYSTEM_AI_FALLBACK:
         if not ai_client.is_configured(provider):
             raise AIServiceNotConfigured(
@@ -1210,6 +1211,10 @@ def _resolve_report_ai_key(session: Session, report: ResearchReport) -> tuple:
         )
     if user_key.user_id != report.user_id:
         raise AIServiceNotConfigured("报告的 AI Key 引用异常，不属于同一用户。")
+    try:
+        ai_client.validate_base_url(report.base_url)
+    except ValueError as exc:
+        raise AIServiceNotConfigured(f"报告保存的 base_url 不被允许：{exc}")
     try:
         api_key = decrypt_secret(user_key.encrypted_api_key)
     except RuntimeError:
