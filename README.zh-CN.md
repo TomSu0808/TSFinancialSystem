@@ -108,6 +108,32 @@ python dev.py stop
 python dev.py setup
 ```
 
+### 配置
+
+密钥放在本地 `backend/.env` 或部署平台的 secret 中。不要提交 `.env`、`data.db`、账户备份或 API Key。
+
+常用配置：
+
+| 变量 | 说明 |
+| --- | --- |
+| `ENV` | 设为 `production` 开启生产启动检查；生产环境同时关闭 `/docs`、`/redoc` 和 `/openapi.json`。 |
+| `DATA_DIR` | SQLite 数据目录，例如 Fly.io 上的 `/data`。 |
+| `DATABASE_URL` | 可选 PostgreSQL 连接串；不填时使用 SQLite。 |
+| `ALLOW_REGISTRATION` | 是否开放注册，默认 `true`。 |
+| `APP_BASE_URL` | 邮箱验证和重置密码链接使用的公开地址。 |
+| `APP_ENCRYPTION_KEY` | 生产环境必填，用于加密用户的 AI API Key。 |
+| `EXPOSE_DEV_EMAIL_LINKS` | 默认 `false`。仅本机调试时打开，会把验证/重置链接直接放进 API 响应；生产环境开启会启动失败。 |
+| `AI_PROVIDER` | 默认服务：`gpt` 或 `deepseek`。 |
+| `DEEPSEEK_MODEL` | 默认 `deepseek-flash`（DeepSeek-V4.1-Flash-1017）。 |
+| `DEEPSEEK_SEARCH_ENABLED` | 是否启用 DeepSeek Search API 联网检索，默认 `true`。 |
+| `RESEARCH_MAX_LLM_CALLS` | 单次研究模型调用上限；普通任务默认 12，多 Agent 默认 60。 |
+| `RESEARCH_MAX_OUTPUT_TOKENS` | 单次研究输出 token 上限，默认 120000。 |
+| `RESEARCH_MAX_SECONDS` | 单次研究时间上限；普通任务默认 1800 秒，多 Agent 默认 3600 秒。 |
+| `AI_PRICE_TABLE_JSON` | 可选，模型价格表，用于费用统计和预算限制。 |
+| `VITE_DEV_HOST` | Vite 开发服务器监听地址，默认 `127.0.0.1`；只在手机或局域网调试时设为 `0.0.0.0`。 |
+
+完整配置项见 [`backend/.env.example`](backend/.env.example)。
+
 ## AI 投研与最新资料
 
 开启联网检索后，系统会将检索请求、查询结果、日期、URL 和获取时间保存到报告中。来源会标注为系统抓取，不会直接标记为独立核验。联网结果不能代替查看公司公告、交易所公告或监管披露。

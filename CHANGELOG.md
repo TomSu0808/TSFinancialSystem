@@ -18,6 +18,72 @@
 
 <!-- 在下面这条横线下方追加新记录，保持最新在最上 -->
 
+## [功能] - 2026-12-06 首页信息层级重构（桌面 / 手机）
+
+### 类型：✨新增 / ♻️重构
+
+- **改了什么**：
+  1. 首屏按「总资产 → 数据提醒 → 组合概况 → 持仓重点」排序，把累计收益率并入总资产卡，删除与之重复的四张指标卡。
+  2. 新增「数据提醒」：把过期行情、缺少成本、汇率未刷新聚合成一条提示，只列需要处理的事，不再和「值得关注」重复。
+  3. 新增「组合概况」：现金、股票与 ETF、最大账户、资产构成占比；原先分散的占比饼图保留在下方。
+  4. 新增「持仓重点」：按折算市值取前 5 条非现金持仓，展示市值与累计收益率；桌面用行布局，手机用卡片行。
+  5. 手机端：页面级 CTA 被隐藏后补上「记一笔交易 / 更新行情」两个 44px 快捷按钮；「今日归因 / 数据状态」和「自动刷新」收进一个可折叠区，缩短首屏长度。
+  6. 聚合逻辑抽到 `frontend/src/dashboard.js`，纯函数，新增 6 项单元测试。
+- **为什么**：原首页信息密度高、重点分散，用户需要在多个卡片间拼出资产结论；手机端页面过长。
+- **影响范围**：`frontend/src/pages/Dashboard.jsx`、`frontend/src/responsive.css`、`frontend/src/dashboard.js`（新）、`frontend/tests/dashboard-helpers.test.js`（新）。
+- **注意事项**：只改前端展示，复用现有 `/api/summary` 与 `/api/holdings`，无后端和数据库变化。前端 22 项测试与生产构建通过。
+
+---
+
+## [文档] - 2026-12-06 全部文档对齐代码现状
+
+### 类型：📝文档
+
+- **改了什么**：
+  1. 补记 2026-12-05 安全加固与 2026-12-03 收益对比修复两条记录（此前代码已上线、文档未记）。
+  2. `ARCHITECTURE.md`：目录结构补上研究、问答、导入、自动化、BYOK、汇率指数等模块；数据表从「六张表」更正为实际的业务表清单；API 一览补齐鉴权、导入、现金、快照、问答、自动化、AI Key 等接口；新增「安全默认值」小节。
+  3. `TECHNICAL_ROADMAP.md`：把已完成项（Decimal 计算、数据状态接口、导入对账、报告输入快照、生产配置检查）改为已完成后的事实，删掉已过时的近期执行顺序。
+  4. `README.md` / `README.zh-CN.md`：配置项补充 `EXPOSE_DEV_EMAIL_LINKS`、`ENV` 的生产含义和开发服务器监听范围；中文 README 补上与英文版一致的配置表。
+  5. `docs/daily-pnl-and-portfolio-analysis.md`：收益对比补充手机端开关形式和 0% 标签处理。
+  6. `docs/superpowers/specs/2026-11-13-portfolio-chat-design.md`：状态标注更新为「已实现并含 11-27 交易回顾增补」。
+- **为什么**：CHANGELOG 与代码、README 与配置项之间出现漂移，读者无法从文档判断当前真实行为。
+- **影响范围**：`CHANGELOG.md`、`ARCHITECTURE.md`、`TECHNICAL_ROADMAP.md`、`README.md`、`README.zh-CN.md`、`docs/daily-pnl-and-portfolio-analysis.md`、`docs/superpowers/specs/2026-11-13-portfolio-chat-design.md`。
+- **注意事项**：纯文档改动，无代码、依赖或数据库变化。
+
+---
+
+## [安全] - 2026-12-05 关闭未鉴权文件读取，加固生产默认配置
+
+### 类型：🐛修复 / 💥安全加固
+
+- **改了什么**：
+  1. SPA 兜底路由不再把请求路径直接拼进 `FRONTEND_DIST`。`_safe_frontend_path` 先 `resolve()` 再 `relative_to(base)`，路径穿越（`..`、绝对路径、NUL 字节）一律 404，堵住未鉴权的任意文件读取。
+  2. 生产环境（`ENV=production`）关闭 `/docs`、`/redoc`、`/openapi.json`，减少接口信息泄露。
+  3. 新增 `EXPOSE_DEV_EMAIL_LINKS`（默认 `false`）。生产环境开启会让验证/重置链接直接出现在 API 响应里，等同于账号可被接管，因此生产环境启动检查直接报错。
+  4. BYOK 的 `base_url` 只允许公网 https 主机，阻断指向内网/本机的 SSRF 路径。
+  5. 不再把内部异常详情回显给客户端。
+  6. `fly.toml` 显式声明 `ENV = "production"`，避免缺少 `SECRET_KEY` / `APP_ENCRYPTION_KEY` 时静默使用开发默认值；前端 Vite 开发服务器默认只监听 `127.0.0.1`，需要手机/局域网调试时显式设置 `VITE_DEV_HOST=0.0.0.0`。
+- **为什么**：公开部署后，静态文件路由、开发期调试开关和 BYOK 地址都可能被外部利用，必须在生产默认值层面堵住。
+- **影响范围**：`backend/main.py`、`backend/config.py`、`backend/ai_client.py`、`backend/routers/{auth,ai_keys,research,transactions}.py`、`backend/.env.example`、`fly.toml`、`frontend/vite.config.js`、`backend/tests/test_security_hardening.py`（新，覆盖上述回归）。
+- **注意事项**：无数据库结构变化。**部署前确认 `fly secrets list` 已有 `SECRET_KEY`、`APP_ENCRYPTION_KEY`，并把 `EXPOSE_DEV_EMAIL_LINKS` 保持为 `false`。** 本地用手机调试前端需显式设置 `VITE_DEV_HOST=0.0.0.0`。
+
+---
+
+## [修复] - 2026-12-03 收益对比卡片首屏崩溃与手机端标签拥挤
+
+### 类型：🐛修复
+
+- **改了什么**：
+  1. 首次渲染时数据仍为 `null`，底部摘要读取 `start_day` 抛 `Cannot read properties of null`，整张卡片崩溃。现在数据未就绪时不渲染摘要。
+  2. 手机端指数开关改用原生 `<button role="switch">`（12-02 已完成），键盘和读屏能识别为可切换控件；桌面端保留 Tag 样式。
+  3. 原生按钮误用 `font` 简写，覆盖了 12px 字号，导致每个 chip 宽 156–167px、390px 手机一行只放得下一个。改为分别设置字体族/字号/字重后每行两个。
+  4. 去掉 0% 处重复的 markLine 标签，避免与原点附近的曲线重叠；0% 仍由 y 轴显示。
+- **为什么**：新功能上线后首屏崩溃和手机端无法正常勾选，属于阻断使用的问题。
+- **影响范围**：`frontend/src/components/BenchmarkChart.jsx`。
+- **注意事项**：已在 Chromium 390px / 1280px、浅色/深色四种组合下渲染验证。
+
+---
+
 ## [功能] - 2026-12-02 投资总览新增「收益对比」：我的资产 vs 标普500 / 纳指 / 恒生科技 / 上证
 
 ### 类型：✨新增

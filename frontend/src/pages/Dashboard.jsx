@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
-  Alert, Button, Card, Col, Divider, Empty, Radio, Row, Segmented, Space, Steps, Tag, Tooltip, Typography, message,
+  Alert, Button, Card, Col, Collapse, Divider, Empty, Radio, Row, Segmented, Space, Steps, Tag, Tooltip, Typography, message, Grid,
 } from 'antd'
 import {
   ReloadOutlined, ArrowUpOutlined, ArrowDownOutlined,
@@ -12,13 +12,14 @@ import {
 
 const { Title, Text } = Typography
 import ReactECharts from 'echarts-for-react'
-import { getSummary, getSnapshots, refreshPrices, refreshRate, getAutomationStatus, runNow, getPortfolioSummary, getStoredUser, ensureLoginRefresh } from '../api'
+import { getSummary, getSnapshots, refreshPrices, refreshRate, getAutomationStatus, runNow, getPortfolioSummary, getStoredUser, ensureLoginRefresh, listHoldings } from '../api'
 import { CURRENCY_SYMBOL, CURRENCY_LABEL, ASSET_TYPE_LABEL, fmt, isMasked } from '../constants'
 import { useColorScheme } from '../colorScheme.jsx'
 import DailyPnlDrawer from '../components/DailyPnlDrawer.jsx'
 import PortfolioChat from '../components/PortfolioChat.jsx'
 import BenchmarkChart from '../components/BenchmarkChart.jsx'
 import { useDisplaySettings } from '../displaySettings.jsx'
+import { buildAttentionItems, topHoldings, compositionChips } from '../dashboard.js'
 
 function MetricCard({ label, value, sub, tone }) {
   return (
@@ -35,6 +36,8 @@ function MetricCard({ label, value, sub, tone }) {
 export default function Dashboard({ autoRefresh = false }) {
   const { upColor: RED, downColor: GREEN } = useColorScheme()
   const { displayCurrency, setDisplayCurrency } = useDisplaySettings()
+  const screens = Grid.useBreakpoint()
+  const isMobile = !screens.md
   const navigate = useNavigate()
   const [summary, setSummary] = useState(null)
   const [snapshots, setSnapshots] = useState([])
@@ -61,6 +64,7 @@ export default function Dashboard({ autoRefresh = false }) {
   const [snapsLoading, setSnapsLoading] = useState(false)
   const [snapsError, setSnapsError] = useState(null)
   const [portfolioSummary, setPortfolioSummary] = useState(null)
+  const [holdings, setHoldings] = useState([])
   const snapSeq = useRef(0)
   const snapRangeRef = useRef(snapRange)
 
@@ -91,6 +95,7 @@ export default function Dashboard({ autoRefresh = false }) {
     await loadSnapshots(snapRangeRef.current)       // 快照必须在 summary 之后读取
     getAutomationStatus().then(setAutomationStatus).catch(() => {})
     getPortfolioSummary().then(setPortfolioSummary).catch(() => {})
+    listHoldings().then(setHoldings).catch(() => {})
   }, [displayCurrency, loadSnapshots])
 
   useEffect(() => {
@@ -188,6 +193,11 @@ export default function Dashboard({ autoRefresh = false }) {
 
   const isNewUser = !loading && summary !== null && total === 0
 
+  const attentionItems = buildAttentionItems(summary)
+  const holdingRows = topHoldings(holdings, displayCurrency, summary?.rate, 5)
+  const chips = compositionChips(summary)
+  const netContribution = (summary?.total ?? 0) - cashTotal
+
   const insights = []
   if (summary && total > 0) {
     if (largestPlatform) {
@@ -260,9 +270,9 @@ export default function Dashboard({ autoRefresh = false }) {
           投资总览
         </Title>
         <Text type="secondary" style={{ fontSize: 14 }}>
-          统一查看账户、持仓、收益、现金和 AI 投研状态
+          账户、收益与数据状态，一屏掌握。
         </Text>
-        {/* CTA 操作按钮 */}
+        {/* CTA 操作按钮（桌面端显示，手机端用下方快捷操作） */}
         <Space className="dashboard-intro-actions" size={8} wrap style={{ marginTop: 16 }}>
           <Button
             type="default"
@@ -295,7 +305,7 @@ export default function Dashboard({ autoRefresh = false }) {
         </Space>
       </div>
 
-      <Card loading={loading} styles={{ body: { padding: 24 } }}>
+      <Card loading={loading} styles={{ body: { padding: isMobile ? 18 : 24 } }}>
         <Row gutter={[24, 24]} align="middle">
           <Col xs={24} md={15}>
             <div style={{ color: '#8c8c8c', marginBottom: 8, fontSize: 13, fontWeight: 500 }}>
@@ -334,14 +344,18 @@ export default function Dashboard({ autoRefresh = false }) {
               </Tooltip>
             </Space>
           </Col>
-          <Col xs={24} md={9} style={{ textAlign: 'right' }}>
-            <Space direction="vertical" align="end" size={12}>
+          <Col xs={24} md={9} style={{ textAlign: isMobile ? 'left' : 'right' }}>
+            <Space direction="vertical" align={isMobile ? 'start' : 'end'} size={12}>
               <Segmented
                 value={displayCurrency}
                 onChange={setDisplayCurrency}
                 options={[{ label: '¥ 人民币', value: 'CNY' }, { label: '$ 美元', value: 'USD' }]}
               />
-              <Space size={8} wrap style={{ justifyContent: 'flex-end' }}>
+              <Space
+                size={8}
+                wrap
+                style={{ justifyContent: isMobile ? 'flex-start' : 'flex-end', display: isMobile ? 'none' : 'flex' }}
+              >
                 <Button
                   icon={<EditOutlined />}
                   onClick={() => navigate('/transactions', { state: { openAdd: true } })}
@@ -352,11 +366,160 @@ export default function Dashboard({ autoRefresh = false }) {
                   更新行情与汇率
                 </Button>
               </Space>
-              <Tag>USD/CNY {summary?.rate ?? '未刷新'}</Tag>
+              <Space size={8} wrap>
+                <Tag>USD/CNY {summary?.rate ?? '未刷新'}</Tag>
+                <Text type="secondary" style={{ fontSize: 13 }}>
+                  累计收益率{' '}
+                  <b style={{ color: (summary?.profit_pct ?? 0) >= 0 ? RED : GREEN }}>
+                    {summary?.profit_pct ?? 0}%
+                  </b>
+                  {' '}· 成本 {sym}{fmt(summary?.total_cost ?? 0)}
+                </Text>
+              </Space>
             </Space>
           </Col>
         </Row>
       </Card>
+
+      {/* 手机端快捷操作：替代被隐藏的页面级 CTA */}
+      {isMobile && total > 0 && (
+        <Row gutter={[8, 8]}>
+          <Col span={12}>
+            <Button
+              block
+              icon={<EditOutlined />}
+              onClick={() => navigate('/transactions', { state: { openAdd: true } })}
+              style={{ height: 44 }}
+            >
+              记一笔交易
+            </Button>
+          </Col>
+          <Col span={12}>
+            <Button
+              block
+              type="primary"
+              icon={<ReloadOutlined />}
+              loading={refreshing}
+              onClick={doRefresh}
+              style={{ height: 44 }}
+            >
+              更新行情
+            </Button>
+          </Col>
+        </Row>
+      )}
+
+      {/* 数据提醒：只列出需要用户处理的事 */}
+      {attentionItems.length > 0 && (
+        <Card size="small" className="dashboard-attention" styles={{ body: { padding: '14px 16px' } }}>
+          <div className="dashboard-attention-head">
+            <Space size={8}>
+              <WarningOutlined style={{ color: '#faad14' }} />
+              <Text strong>有 {attentionItems.length} 项数据需要检查</Text>
+            </Space>
+            <Button type="link" size="small" onClick={() => navigate('/platforms')}>
+              查看并处理
+            </Button>
+          </div>
+          <Space direction="vertical" size={4} style={{ display: 'flex', marginTop: 6 }}>
+            {attentionItems.map((item) => (
+              <Text key={item.key} type="secondary" style={{ fontSize: 12 }}>
+                {item.title} · {item.text}
+              </Text>
+            ))}
+          </Space>
+        </Card>
+      )}
+
+      {/* 组合概况 */}
+      {summary && total > 0 && (
+        <Card
+          size="small"
+          title="组合概况"
+          extra={<Button type="link" size="small" onClick={() => navigate('/platforms')}>查看全部账户</Button>}
+        >
+          <Row gutter={[12, 12]}>
+            <Col xs={12} md={6}>
+              <div className="dashboard-stat-label">现金</div>
+              <div className="dashboard-stat-value">{sym}{fmt(cashTotal)}</div>
+              <div className="dashboard-stat-sub">{pct(cashTotal)}</div>
+            </Col>
+            <Col xs={12} md={6}>
+              <div className="dashboard-stat-label">股票与 ETF</div>
+              <div className="dashboard-stat-value">{sym}{fmt(netContribution)}</div>
+              <div className="dashboard-stat-sub">{pct(netContribution)}</div>
+            </Col>
+            <Col xs={12} md={6}>
+              <div className="dashboard-stat-label">最大账户</div>
+              <div className="dashboard-stat-value" style={{ fontSize: 18 }}>
+                {largestPlatform?.platform || '暂无'}
+              </div>
+              <div className="dashboard-stat-sub">
+                {largestPlatform ? `${pct(largestPlatform.display_total)} · ${sym}${fmt(largestPlatform.display_total)}` : '—'}
+              </div>
+            </Col>
+            <Col xs={12} md={6}>
+              <div className="dashboard-stat-label">资产构成</div>
+              <div className="dashboard-composition">
+                {chips.map((c) => (
+                  <span key={c.key} className="dashboard-chip">{c.label} {c.pct}</span>
+                ))}
+              </div>
+            </Col>
+          </Row>
+        </Card>
+      )}
+
+      {/* 持仓重点 */}
+      {holdingRows.length > 0 && (
+        <Card
+          size="small"
+          title="持仓重点"
+          extra={<Button type="link" size="small" onClick={() => navigate('/platforms')}>查看全部持仓</Button>}
+        >
+          {isMobile ? (
+            <div className="mobile-record-list">
+              {holdingRows.map((h) => (
+                <div key={h.id} className="dashboard-holding-row">
+                  <div style={{ minWidth: 0 }}>
+                    <div className="mobile-record-name">{h.name}</div>
+                    <div className="mobile-record-meta">{[h.symbol, h.currency].filter(Boolean).join(' · ')}</div>
+                  </div>
+                  <div style={{ textAlign: 'right' }}>
+                    <div className="mobile-record-value">{sym}{fmt(h.display_value)}</div>
+                    {h.profitPct != null && (
+                      <div className="mobile-record-meta" style={{ color: h.profitPct >= 0 ? RED : GREEN }}>
+                        {h.profitPct >= 0 ? '+' : ''}{h.profitPct.toFixed(1)}%
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div>
+              {holdingRows.map((h) => (
+                <div key={h.id} className="dashboard-holding-row">
+                  <div style={{ minWidth: 0 }}>
+                    <Text strong>{h.name}</Text>
+                    <Text type="secondary" style={{ marginLeft: 8, fontSize: 12 }}>
+                      {[h.symbol, h.currency].filter(Boolean).join(' · ')}
+                    </Text>
+                  </div>
+                  <Space size={24}>
+                    <Text>{sym}{fmt(h.display_value)}</Text>
+                    {h.profitPct != null && (
+                      <Text style={{ color: h.profitPct >= 0 ? RED : GREEN }}>
+                        {h.profitPct >= 0 ? '+' : ''}{h.profitPct.toFixed(1)}%
+                      </Text>
+                    )}
+                  </Space>
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
+      )}
 
       {isNewUser && (
         <Card
@@ -424,30 +587,6 @@ export default function Dashboard({ autoRefresh = false }) {
         </Card>
       )}
 
-      <Row gutter={[16, 16]}>
-        <Col xs={12} md={6}>
-          <MetricCard label="现金占比" value={pct(cashTotal)} sub={`${sym}${fmt(cashTotal)}`} />
-        </Col>
-        <Col xs={12} md={6}>
-          <MetricCard label="股票/ETF占比" value={pct(stockTotal)} sub={`${sym}${fmt(stockTotal)}`} />
-        </Col>
-        <Col xs={12} md={6}>
-          <MetricCard
-            label="最大平台"
-            value={largestPlatform?.platform || '暂无'}
-            sub={largestPlatform ? `${sym}${fmt(largestPlatform.display_total)} · ${pct(largestPlatform.display_total)}` : '添加账户后显示'}
-          />
-        </Col>
-        <Col xs={12} md={6}>
-          <MetricCard
-            label="累计收益率"
-            value={`${summary?.profit_pct ?? 0}%`}
-            sub={`成本 ${sym}${fmt(summary?.total_cost ?? 0)}`}
-            tone={(summary?.profit_pct ?? 0) >= 0 ? RED : GREEN}
-          />
-        </Col>
-      </Row>
-
       {insights.length > 0 && (
         <Card
           size="small"
@@ -466,6 +605,166 @@ export default function Dashboard({ autoRefresh = false }) {
         </Card>
       )}
 
+      {(isMobile ? (
+        <Collapse
+          items={[{ key: 'details', label: '归因与数据状态', children: (
+            <Space direction="vertical" size={16} style={{ display: 'flex' }}>
+      {/* 今日归因 / 数据状态 */}
+              {summary && total > 0 && (
+                <Card title="今日归因 / 数据状态" loading={loading} size="small">
+                  <Row gutter={[24, 16]}>
+                    {/* 今日涨跌贡献 */}
+                    <Col xs={24} md={12}>
+                      <div style={{ fontWeight: 600, marginBottom: 10, fontSize: 13 }}>今日涨跌贡献</div>
+                      {summary.top_movers?.length ? (
+                        <Space direction="vertical" style={{ display: 'flex' }} size={6}>
+                          {summary.top_movers.map((m) => {
+                            const up = m.display_change >= 0
+                            const color = up ? RED : GREEN
+                            return (
+                              <div key={m.holding_id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 13 }}>
+                                <Space size={4}>
+                                  <span>{m.name || m.symbol || '—'}</span>
+                                  {m.symbol && m.name && (
+                                    <span style={{ color: '#aaa', fontSize: 11 }}>{m.symbol}</span>
+                                  )}
+                                  <Tag style={{ fontSize: 11, padding: '0 4px' }}>{m.platform}</Tag>
+                                </Space>
+                                <Space size={6}>
+                                  <span style={{ color, fontWeight: 600 }}>
+                                    {up ? '+' : ''}{sym}{fmt(Math.abs(m.display_change))}
+                                  </span>
+                                  <span style={{ color, fontSize: 12 }}>
+                                    ({up ? '+' : ''}{m.change_pct?.toFixed(2)}%)
+                                  </span>
+                                </Space>
+                              </div>
+                            )
+                          })}
+                        </Space>
+                      ) : (
+                        <div style={{ color: '#aaa', fontSize: 13 }}>
+                          暂无价格变动数据（刷新行情后显示）
+                        </div>
+                      )}
+                    </Col>
+
+                    {/* 收益组成 + 行情状态 */}
+                    <Col xs={24} md={12}>
+                      {/* 收益组成 */}
+                      <div style={{ fontWeight: 600, marginBottom: 10, fontSize: 13 }}>收益组成</div>
+                      <Row gutter={[8, 8]} style={{ marginBottom: 16 }}>
+                        {[
+                          { label: '未实现盈亏', value: summary.return_breakdown?.unrealized_pnl ?? 0 },
+                          { label: '已实现盈亏', value: summary.return_breakdown?.realized_pnl ?? 0 },
+                          { label: '分红/利息', value: summary.return_breakdown?.realized_income ?? 0 },
+                          { label: '总收益', value: summary.return_breakdown?.total_return ?? 0 },
+                        ].map(({ label, value }) => (
+                          <Col xs={12} key={label}>
+                            <div style={{ color: '#8c8c8c', fontSize: 12 }}>{label}</div>
+                            <div style={{ color: value >= 0 ? RED : GREEN, fontWeight: 600, fontSize: 13 }}>
+                              {value >= 0 ? '+' : ''}{sym}{fmt(Math.abs(value))}
+                            </div>
+                          </Col>
+                        ))}
+                      </Row>
+
+                      {/* 行情数据状态 */}
+                      <Divider style={{ margin: '8px 0' }} />
+                      <div style={{ fontWeight: 600, marginBottom: 8, fontSize: 13 }}>行情状态</div>
+                      {(() => {
+                        const df = summary.data_freshness
+                        if (!df) return null
+                        return (
+                          <Space direction="vertical" style={{ display: 'flex' }} size={6}>
+                            <div style={{ fontSize: 13, color: '#555' }}>
+                              已有行情 <b>{df.priced_count}</b> 条
+                              {df.stale_count > 0 && (
+                                <span style={{ color: '#faad14', marginLeft: 8 }}>
+                                  <WarningOutlined /> 过期/缺失 {df.stale_count} 条
+                                </span>
+                              )}
+                            </div>
+                            {df.stale_count > 0 && df.stale_items?.length > 0 && (
+                              <div style={{ background: '#fffbe6', border: '1px solid #ffe58f', borderRadius: 4, padding: '6px 10px' }}>
+                                <div style={{ fontSize: 12, color: '#875500', marginBottom: 4 }}>行情过期或未获取的持仓：</div>
+                                {df.stale_items.map((item, i) => (
+                                  <div key={i} style={{ fontSize: 12, color: '#6b4c00' }}>
+                                    {item.name || item.symbol || '—'}
+                                    {item.symbol && item.name ? ` (${item.symbol})` : ''}
+                                    · {item.platform} · {item.currency}
+                                    {item.price_updated_at
+                                      ? <span style={{ color: '#aaa' }}> · 最后更新 {item.price_updated_at.slice(0, 10)}</span>
+                                      : <span style={{ color: '#aaa' }}> · 未获取</span>}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </Space>
+                        )
+                      })()}
+                    </Col>
+                  </Row>
+                </Card>
+              )}
+
+              {/* 自动刷新状态 */}
+              {automationStatus && (
+                <Card
+                  size="small"
+                  title={
+                    <Space size={6}>
+                      <ThunderboltOutlined style={{ color: automationStatus.enabled ? '#1677ff' : '#aaa' }} />
+                      自动刷新
+                      {automationStatus.enabled
+                        ? <Tag color="blue">已启用 · {automationStatus.schedule_time}</Tag>
+                        : <Tag>未启用</Tag>}
+                    </Space>
+                  }
+                  extra={
+                    <Button size="small" loading={runningNow} onClick={doRunNow}>
+                      立即运行
+                    </Button>
+                  }
+                >
+                  {automationStatus.last_run ? (
+                    <Space size={16} wrap style={{ fontSize: 12, color: '#595959' }}>
+                      <span>
+                        状态：
+                        <Tag color={
+                          automationStatus.last_run.status === 'success' ? 'success'
+                          : automationStatus.last_run.status === 'partial_failed' ? 'warning'
+                          : 'error'
+                        }>
+                          {automationStatus.last_run.status === 'success' ? '成功'
+                           : automationStatus.last_run.status === 'partial_failed' ? '部分失败'
+                           : '失败'}
+                        </Tag>
+                      </span>
+                      <span>行情：{automationStatus.last_run.holdings_updated}/{automationStatus.last_run.holdings_total}</span>
+                      <span>快照：{automationStatus.last_run.snapshots_saved}</span>
+                      {automationStatus.last_run.finished_at && (
+                        <span>
+                          完成于 {new Date(automationStatus.last_run.finished_at).toLocaleString('zh-CN', {
+                            month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+                          })}
+                        </span>
+                      )}
+                    </Space>
+                  ) : (
+                    <span style={{ fontSize: 12, color: '#aaa' }}>
+                      {automationStatus.enabled ? '尚未执行过自动刷新任务' : '启用自动刷新后，系统将每日定时刷新行情和汇率'}
+                    </span>
+                  )}
+                </Card>
+              )}
+
+
+            </Space>
+          ) }]}
+        />
+      ) : (
+        <>
       {/* 今日归因 / 数据状态 */}
       {summary && total > 0 && (
         <Card title="今日归因 / 数据状态" loading={loading} size="small">
@@ -616,6 +915,9 @@ export default function Dashboard({ autoRefresh = false }) {
         </Card>
       )}
 
+
+        </>
+      ))}
 
       {portfolioSummary?.latest_task && portfolioSummary.latest_task.status !== 'completed' && (
         <Alert showIcon type={portfolioSummary.latest_task.status === 'failed' ? 'warning' : 'info'}

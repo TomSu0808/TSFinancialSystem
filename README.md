@@ -125,12 +125,13 @@ Important settings:
 
 | Variable | Purpose |
 | --- | --- |
-| `ENV` | Set to `production` to enable production startup checks. |
+| `ENV` | Set to `production` to enable production startup checks. Production also disables `/docs`, `/redoc`, and `/openapi.json`. |
 | `DATA_DIR` | SQLite data directory, such as `/data` on Fly.io. |
 | `DATABASE_URL` | Optional PostgreSQL connection URL; SQLite is used when unset. |
 | `ALLOW_REGISTRATION` | Enables public registration; defaults to `true`. |
 | `APP_BASE_URL` | Public URL for email verification and password-reset links. |
 | `APP_ENCRYPTION_KEY` | Required in production to encrypt user AI API keys. |
+| `EXPOSE_DEV_EMAIL_LINKS` | `false` by default. Exposes verification/reset links in API responses for local debugging only; startup fails in production if enabled. |
 | `AI_PROVIDER` | Default provider: `gpt` or `deepseek`. |
 | `DEEPSEEK_MODEL` | Defaults to `deepseek-flash`, the DeepSeek-V4.1-Flash-1017 API model. |
 | `DEEPSEEK_SEARCH_ENABLED` | Enables DeepSeek Search API retrieval; defaults to `true`. |
@@ -138,6 +139,7 @@ Important settings:
 | `RESEARCH_MAX_OUTPUT_TOKENS` | Per-run output-token limit; defaults to 120000. |
 | `RESEARCH_MAX_SECONDS` | Per-run time limit; defaults to 1800 seconds for standard and 3600 seconds for multi-agent runs. |
 | `AI_PRICE_TABLE_JSON` | Optional provider/model price table used for cost reporting and budget limits. |
+| `VITE_DEV_HOST` | Vite dev-server listen address; defaults to `127.0.0.1`. Set to `0.0.0.0` only for LAN or phone testing. |
 
 See [`backend/.env.example`](backend/.env.example) for the complete configuration reference.
 
