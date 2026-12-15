@@ -18,6 +18,20 @@
 
 <!-- 在下面这条横线下方追加新记录，保持最新在最上 -->
 
+## [发布] - 2026-12-15 保证金现金与交易 / 投研改版上线
+
+### 类型：🚀发布
+
+- **改了什么**：将提交 `52324fe` 推送到 GitHub `main`，并部署到 Fly.io `tsfinancialsystem`（机器 `683e091cd24098`，版本 40，镜像 `deployment-01M9X3HHH8PVXXY1MVMV934H1B`）。
+- **为什么**：让线上支持账户级保证金负现金、简化的买卖录入、新的投研布局，并移除手机重复导航。
+- **影响范围**：GitHub `TomSu0808/TSFinancialSystem`；Fly.io `tsfinancialsystem`。
+- **注意事项**：
+  - 数据库新增 `platform.allow_negative_cash`，应用启动时自动迁移；旧账户默认关闭。
+  - 验证通过：后端 `pytest` 518 项全部通过；前端 `npm test` 29 项通过；`vite build` 成功；`/api/health` 返回 `{"status":"ok"}`。
+  - 线上 bundle 已确认包含「记录买入」「保证金账户（允许负现金）」「负现金（保证金账户）」「选择研究任务」等新标记；镜像内 `models.py` 与 `cash_service.py` 已包含保证金逻辑。
+
+---
+
 ## [功能] - 2026-12-14 交易录入、保证金现金与 AI 投研改版
 
 ### 类型：✨新增 / ♻️重构
