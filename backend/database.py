@@ -79,7 +79,7 @@ def _migrate_add_user_id() -> None:
             "security_answer_hash": "VARCHAR",
             "security_question_updated_at": "DATETIME",
         },
-        "platform": {"user_id": "INTEGER"},
+        "platform": {"user_id": "INTEGER", "allow_negative_cash": "BOOLEAN DEFAULT FALSE"},
         "holding": {
             "user_id": "INTEGER",
             "source": "VARCHAR DEFAULT 'manual'",

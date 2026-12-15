@@ -345,6 +345,23 @@ def test_broker_import_recalcs_cash(client):
     assert _cash_value(client, pid, "USD") == 1500
 
 
+def test_broker_import_uses_margin_platform_rule(client):
+    pid = _margin_platform(client, "MarginBroker")
+    _seed_bil_holding(client, pid)
+    content = ('date,action,name,symbol,currency,quantity,price,amount\n'
+               '2026-12-01,cash_adjust,,,USD,,,300\n'
+               '2026-12-10,buy,Apple,AAPL,USD,10,230,\n'
+               '2026-12-11,sell,BIL,BIL,USD,21,100,')
+    preview = client.post('/api/imports/preview',
+                          data={'broker_type': 'generic', 'platform_id': pid},
+                          files={'file': ('margin.csv', content.encode(), 'text/csv')})
+    assert preview.status_code == 200, preview.text
+    assert preview.json()['summary']['error'] == 0, preview.json()
+    committed = client.post(f"/api/imports/{preview.json()['import_session_id']}/commit")
+    assert committed.json()['created_count'] == 3, committed.json()
+    assert _cash_value(client, pid, "USD") == 100
+
+
 def test_backup_roundtrip_preserves_cash(client):
     pid = _platform(client)
     _txn(client, platform_id=pid, action="cash_adjust", date="2026-01-01", currency="USD", amount=1000)
@@ -414,3 +431,107 @@ def test_uninitialized_cash_rejected_when_no_explicit_record(client):
          symbol="AAPL", name="Apple", currency="USD", quantity=100, price=50)
     r = _txn(client, platform_id=pid, action="withdraw", date="2026-01-02", currency="USD", amount=100)
     assert r.status_code == 400
+
+
+# ── 保证金账户（允许负现金）──────────────────────────────────────────────────
+
+def _margin_platform(client, name="融资账户"):
+    return client.post("/api/platforms", json={
+        "name": name, "allow_negative_cash": True,
+    }).json()["id"]
+
+
+def _seed_bil_holding(client, pid, quantity=100):
+    r = _txn(client, platform_id=pid, action="adjust", date="2026-11-30",
+             symbol="BIL", name="BIL", currency="USD", quantity=quantity)
+    assert r.status_code == 200, r.text
+
+
+def test_platform_allow_negative_cash_roundtrip(client):
+    pid = client.post("/api/platforms", json={
+        "name": "融资账户", "allow_negative_cash": True,
+    }).json()["id"]
+    assert client.get("/api/platforms").json()[0]["allow_negative_cash"] is True
+    client.put(f"/api/platforms/{pid}", json={"allow_negative_cash": False})
+    assert client.get("/api/platforms").json()[0]["allow_negative_cash"] is False
+
+
+def test_backup_roundtrip_preserves_allow_negative_cash(client):
+    _margin_platform(client)
+    backup = client.get("/api/backup").json()
+    assert backup["platforms"][0]["allow_negative_cash"] is True
+    assert client.post("/api/backup/import", json=backup).status_code == 200
+    assert client.get("/api/platforms").json()[0]["allow_negative_cash"] is True
+
+
+def test_margin_account_buy_before_bil_sale(client):
+    pid = _margin_platform(client)
+    _seed_bil_holding(client, pid)
+    assert _txn(client, platform_id=pid, action="cash_adjust", date="2026-12-01",
+                currency="USD", amount=300).status_code == 200
+    bought = _txn(client, platform_id=pid, action="buy", date="2026-12-10", symbol="AAPL",
+                  name="Apple", currency="USD", quantity=10, price=230)
+    assert bought.status_code == 200, bought.text
+    assert _cash_value(client, pid) == -2000
+    sold = _txn(client, platform_id=pid, action="sell", date="2026-12-11", symbol="BIL",
+                name="BIL", currency="USD", quantity=21, price=100)
+    assert sold.status_code == 200, sold.text
+    assert _cash_value(client, pid) == 100
+
+
+def test_margin_account_sale_earlier_than_buy_reorders_ledger(client):
+    pid = _margin_platform(client)
+    _seed_bil_holding(client, pid)
+    _txn(client, platform_id=pid, action="cash_adjust", date="2026-12-01", currency="USD", amount=300)
+    _txn(client, platform_id=pid, action="buy", date="2026-12-10", symbol="AAPL",
+         name="Apple", currency="USD", quantity=10, price=230)
+    # 先录买入，再补录更早成交的 BIL 卖出：期末余额一致，流水按日期重排。
+    assert _txn(client, platform_id=pid, action="sell", date="2026-12-05", symbol="BIL",
+                name="BIL", currency="USD", quantity=21, price=100).status_code == 200
+    assert _cash_value(client, pid) == 100
+
+
+def test_margin_account_still_rejects_withdraw_into_deficit(client):
+    pid = _margin_platform(client)
+    _txn(client, platform_id=pid, action="cash_adjust", date="2026-12-01", currency="USD", amount=300)
+    _txn(client, platform_id=pid, action="buy", date="2026-12-10", symbol="AAPL",
+         name="Apple", currency="USD", quantity=10, price=230)
+    r = _txn(client, platform_id=pid, action="withdraw", date="2026-12-11",
+             currency="USD", amount=100)
+    assert r.status_code == 400
+    assert "超过当前现金余额" in r.json()["detail"]
+
+
+def test_regular_account_still_rejects_buy_after_margin_switch_off(client):
+    pid = _margin_platform(client)
+    client.put(f"/api/platforms/{pid}", json={"allow_negative_cash": False})
+    _txn(client, platform_id=pid, action="cash_adjust", date="2026-12-01", currency="USD", amount=300)
+    r = _txn(client, platform_id=pid, action="buy", date="2026-12-10", symbol="AAPL",
+             name="Apple", currency="USD", quantity=10, price=230)
+    assert r.status_code == 400
+    assert "现金余额不足" in r.json()["detail"]
+
+
+def test_closing_margin_allows_deposit_to_shrink_deficit(client):
+    pid = _margin_platform(client)
+    _txn(client, platform_id=pid, action="cash_adjust", date="2026-12-01", currency="USD", amount=300)
+    _txn(client, platform_id=pid, action="buy", date="2026-12-10", symbol="AAPL",
+         name="Apple", currency="USD", quantity=10, price=230)
+    client.put(f"/api/platforms/{pid}", json={"allow_negative_cash": False})
+    assert _txn(client, platform_id=pid, action="deposit", date="2026-12-11",
+                currency="USD", amount=500).status_code == 200
+    assert _cash_value(client, pid) == -1500
+
+
+def test_margin_account_edit_cannot_move_deficit_to_regular_account(client):
+    margin_pid = _margin_platform(client, "融资账户")
+    regular_pid = _platform(client, "普通账户")
+    _txn(client, platform_id=regular_pid, action="cash_adjust", date="2026-12-01",
+         currency="USD", amount=300)
+    _txn(client, platform_id=margin_pid, action="cash_adjust", date="2026-12-01",
+         currency="USD", amount=300)
+    bought = _txn(client, platform_id=margin_pid, action="buy", date="2026-12-10",
+                  symbol="AAPL", name="Apple", currency="USD", quantity=10, price=230)
+    assert bought.status_code == 200
+    moved = client.put(f"/api/transactions/{bought.json()['id']}", json={"platform_id": regular_pid})
+    assert moved.status_code == 400

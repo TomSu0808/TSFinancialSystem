@@ -114,6 +114,17 @@ export function dataAsOf(report) {
   return report?.data_cutoff || snapshot?.data_cutoff || report?.completed_at || '未知'
 }
 
+// 报告元信息：合并语言、执行方式、模型 provider，重复标签不再堆叠。
+export function researchMetaLine(report) {
+  const parts = []
+  if (report?.report_language) parts.push(report.report_language === 'en' ? 'English Report' : '中文报告')
+  if (report?.execution_mode === 'multi_agent') parts.push('多 Agent')
+  else if (report?.execution_mode) parts.push('标准研究')
+  if (report?.provider) parts.push(report.provider)
+  if (report?.model) parts.push(report.model)
+  return parts.join(' · ')
+}
+
 export function compactQuestion(value, max = 32) {
   const text = String(value || '').replace(/\s+/g, ' ').trim()
   return text.length > max ? `${text.slice(0, max)}…` : text

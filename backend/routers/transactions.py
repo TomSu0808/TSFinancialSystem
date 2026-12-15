@@ -11,7 +11,7 @@ from sqlmodel import Session, select
 
 from auth import get_current_user
 from cash_service import (
-    CASH_ACTIONS, cash_transactions, check_cash, recalc_cash, replay_cash,
+    CASH_ACTIONS, cash_transactions, check_cash, recalc_cash, platform_allows_negative, replay_cash,
     settlement_currency,
 )
 from database import get_session
@@ -544,7 +544,8 @@ def update_transaction(
             old_cash_txns = cash_transactions(
                 session, user.id, old_platform_id, old_cash_currency, exclude_txn_id=txn_id,
             )
-        replay_cash(old_cash_txns, check_negative=True, previous_txns=[*old_cash_txns, previous_txn])
+        replay_cash(old_cash_txns, check_negative=True, previous_txns=[*old_cash_txns, previous_txn],
+                    allow_negative=platform_allows_negative(session, old_platform_id))
         recalc_cash(session, user, old_platform_id, old_cash_currency)
     session.commit()
     session.refresh(txn)
@@ -573,7 +574,8 @@ def delete_transaction(
             remaining_cash = cash_transactions(
                 session, user.id, platform_id, currency, exclude_txn_id=txn_id,
             )
-        replay_cash(remaining_cash, check_negative=True, previous_txns=[*remaining_cash, txn])
+        replay_cash(remaining_cash, check_negative=True, previous_txns=[*remaining_cash, txn],
+                    allow_negative=platform_allows_negative(session, platform_id))
     session.delete(txn)
     session.flush()
     if holding_id is not None:

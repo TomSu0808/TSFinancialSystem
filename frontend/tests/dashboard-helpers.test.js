@@ -4,6 +4,7 @@ import {
   buildAttentionItems,
   topHoldings,
   compositionChips,
+  signedComposition,
 } from '../src/dashboard.js'
 
 const rate = 7.2
@@ -69,4 +70,20 @@ test('composition chips express only categories that exist', () => {
   const chips = compositionChips(summary)
   assert.deepEqual(chips.map((c) => c.label), ['现金', '股票与 ETF'])
   assert.equal(chips[0].pct, '20.0%')
+})
+
+test('signedComposition switches to a signed list when cash is negative', () => {
+  const rows = signedComposition({
+    by_type: [
+      { asset_type: 'stock', display_total: 1000 },
+      { asset_type: 'cash', display_total: -200 },
+    ],
+  })
+  assert.deepEqual(rows.map((r) => r.value), [1000, -200])
+})
+
+test('signedComposition leaves all-positive data to the pie chart', () => {
+  assert.equal(signedComposition({
+    by_type: [{ asset_type: 'stock', display_total: 1000 }],
+  }), null)
 })

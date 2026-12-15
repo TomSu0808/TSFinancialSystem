@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useParams, Link, useNavigate } from 'react-router-dom'
+import { useParams, Link, useNavigate, useLocation } from 'react-router-dom'
 import {
   Button, Card, Col, Collapse, DatePicker, Drawer, Empty, Form, Grid, Input, InputNumber, Modal, Popconfirm, Row,
   Segmented, Select, Space, Spin, Switch, Table, Tag, Tooltip, Typography, message,
@@ -31,11 +31,13 @@ export default function PlatformDetail() {
   const screens = Grid.useBreakpoint()
   const isMobile = !screens.md
   const navigate = useNavigate()
+  const location = useLocation()
   const { upColor, downColor } = useColorScheme()
   const { displayCurrency, setDisplayCurrency } = useDisplaySettings()
   const { id } = useParams()
   const platformId = Number(id)
   const [platform, setPlatform] = useState(null)
+  const marginAccount = !!platform?.allow_negative_cash
   const [data, setData] = useState([])
   const [fx, setFx] = useState(null)
   const [loading, setLoading] = useState(false)
@@ -241,6 +243,13 @@ export default function PlatformDetail() {
     setCashEntryOpen(true)
   }
 
+  useEffect(() => {
+    const currency = location.state?.openCashAdjust
+    if (!currency) return
+    openCashEntry('cash_adjust', currency)
+    window.history.replaceState({}, '')
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
   const submitCashEntry = async () => {
     try {
       const v = await cashForm.validateFields()
@@ -289,7 +298,10 @@ export default function PlatformDetail() {
     },
     {
       title: '基准', dataIndex: 'last_anchor_date', width: 140,
-      render: (v, r) => r.balance < 0 ? <Tag color="red">流水不完整，请校准</Tag>
+      render: (v, r) => r.balance < 0
+        ? (marginAccount
+          ? <Tag color="blue">负现金（保证金账户）</Tag>
+          : <Tag color="red">流水不完整，请核对</Tag>)
         : (r.initialized ? (v || '按已录流水累计') : '可校准已有现金'),
     },
     {
@@ -464,6 +476,7 @@ export default function PlatformDetail() {
         <Space>
           <Link to="/platforms"><ArrowLeftOutlined /></Link>
           {platform ? platform.name : '平台'} · 资产管理
+          {marginAccount && <Tag color="blue" style={{ marginLeft: 8 }}>保证金</Tag>}
         </Space>
       }
       extra={screens.lg ? accountControls : null}
@@ -554,7 +567,9 @@ export default function PlatformDetail() {
                   <div className="mobile-record-value">{r.initialized ? `${CURRENCY_SYMBOL[r.currency] || ''}${fmt(r.balance)}` : '未初始化'}</div>
                 </div>
                 <div className="mobile-record-meta">折合 {displayCurrency}：{cashColumns[2].render(null, r)}</div>
-                {r.balance < 0 && <Tag color="red">流水不完整，请校准</Tag>}
+                {r.balance < 0 && (marginAccount
+                  ? <Tag color="blue">负现金（保证金账户）</Tag>
+                  : <Tag color="red">流水不完整，请核对</Tag>)}
                 <div className="mobile-record-actions">
                   <Button onClick={() => openCashEntry('deposit', r.currency)}>入金</Button>
                   <Button onClick={() => openCashEntry('withdraw', r.currency)}>提现</Button>
@@ -612,7 +627,11 @@ export default function PlatformDetail() {
           <>
             <div style={{ marginBottom: 12 }}>
               {ledgerData.initialized ? (
-                <div>当前余额 <b style={{ fontSize: 16 }}>{fmt(ledgerData.balance)} {CURRENCY_SYMBOL[ledgerData.currency] || ''}</b></div>
+                <div>当前余额 <b style={{ fontSize: 16 }}>{fmt(ledgerData.balance)} {CURRENCY_SYMBOL[ledgerData.currency] || ''}</b>
+                  {ledgerData.balance < 0 && (marginAccount
+                    ? <Tag color="blue" style={{ marginLeft: 8 }}>负现金（保证金账户）</Tag>
+                    : <Tag color="red" style={{ marginLeft: 8 }}>流水不完整，请核对</Tag>)}
+                </div>
               ) : (
                 <Tag color="orange">尚无现金收入；卖出将自动入账，也可校准已有现金</Tag>
               )}

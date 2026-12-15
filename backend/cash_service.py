@@ -22,7 +22,7 @@ from fastapi import HTTPException
 from sqlmodel import Session, select
 
 from decimal_utils import to_d, to_float
-from models import Currency, Holding, HoldingSource, Transaction, TxnAction, User
+from models import Currency, Holding, HoldingSource, Platform, Transaction, TxnAction, User
 
 # 参与现金账本的动作
 CASH_ACTIONS = (
@@ -123,14 +123,25 @@ class CashState:
         self.last_anchor_date: Optional[str] = None
 
 
+def platform_allows_negative(session: Session, platform_id: Optional[int]) -> bool:
+    """该账户是否允许证券买入造成负现金（保证金账户）。"""
+    if platform_id is None:
+        return False
+    platform = session.get(Platform, platform_id)
+    return bool(platform and platform.allow_negative_cash)
+
+
 def replay_cash(
     txns: Iterable[Transaction], *, check_negative: bool = False,
     previous_txns: Optional[Iterable[Transaction]] = None,
+    allow_negative: bool = False,
 ) -> CashState:
     """按 (date, id) 升序重放现金流水，返回 CashState。
 
-    check_negative=True 时拒绝负余额；升级前已存在的缺口允许保持或缩小，
+    check_negative=True 时拒绝不允许的负余额；升级前已存在的缺口允许保持或缩小，
     以便补录现金校准。新流水或移动日期产生的负余额仍拒绝。
+    allow_negative=True（保证金账户）只放宽买入：买入可造成或扩大缺口；
+    出金仍不得新增或扩大缺口；其余正向流水可延续或缩小既有缺口。
     """
     st = CashState()
     previous_deficits = {
@@ -153,14 +164,20 @@ def replay_cash(
             # 现金开始追踪之前，不推测历史买入所用资金的来源。
         # adjust / other：无现金流
 
-        if check_negative and st.balance < previous_deficits.get((t.id, t.date), Decimal('0')):
-            label = _ACTION_LABEL.get(t.action, "交易")
+        if check_negative and st.balance < 0:
+            prev_deficit = previous_deficits.get((t.id, t.date), Decimal("0"))
             if t.action == TxnAction.withdraw:
-                msg = f"{t.date} 出金后现金余额为 {to_float(st.balance)}，超过当前现金余额"
-            else:
-                msg = (f"{t.date} {label}后现金余额为 {to_float(st.balance)}，现金余额不足；"
-                       f"请先校准/初始化现金余额，或检查是否漏记入金")
-            raise HTTPException(400, msg)
+                if prev_deficit == 0 or st.balance < prev_deficit:
+                    msg = f"{t.date} 出金后现金余额为 {to_float(st.balance)}，超过当前现金余额"
+                    raise HTTPException(400, msg)
+            elif t.action == TxnAction.buy:
+                if not allow_negative and (prev_deficit == 0 or st.balance < prev_deficit):
+                    label = _ACTION_LABEL.get(t.action, "交易")
+                    msg = (f"{t.date} {label}后现金余额为 {to_float(st.balance)}，现金余额不足；"
+                           f"请先校准/初始化现金余额，检查是否漏记入金，"
+                           f"或在账户设置中开启「保证金账户（允许负现金）」")
+                    raise HTTPException(400, msg)
+            # 其余动作只产生正现金流，允许延续或缩小既有缺口。
     return st
 
 
@@ -265,8 +282,9 @@ def check_cash(
     exclude_txn_id: Optional[int] = None,
     previous_txn: Optional[Transaction] = None,
 ) -> None:
-    """按时间线校验现金：把候选交易并入现有流水重放，任一中间时点负余额即拒绝。
+    """按时间线校验现金：把候选交易并入现有流水重放，拒绝不允许的负余额。
 
+    普通账户拒绝买入和出金新增负余额；保证金账户放宽买入，但仍拒绝出金。
     镜像 position._check_oversell：候选交易未入库时给它一个临时 id 参与同日排序。
     """
     if txn.action not in CASH_ACTIONS:
@@ -284,7 +302,8 @@ def check_cash(
     if (previous_txn is not None
             and (previous_txn.platform_id, settlement_currency(previous_txn)) == (txn.platform_id, currency)):
         previous.append(previous_txn)
-    replay_cash([*txns, candidate], check_negative=True, previous_txns=previous)
+    replay_cash([*txns, candidate], check_negative=True, previous_txns=previous,
+                allow_negative=platform_allows_negative(session, txn.platform_id))
 
 
 def cash_ledger(txns: Iterable[Transaction]) -> list:

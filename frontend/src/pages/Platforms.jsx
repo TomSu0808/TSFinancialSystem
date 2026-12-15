@@ -3,7 +3,7 @@ import { useColorScheme } from '../colorScheme.jsx'
 import { useDisplaySettings, convertAmount } from '../displaySettings.jsx'
 import { Link, useNavigate } from 'react-router-dom'
 import {
-  Button, Card, Col, Empty, Form, Grid, Input, Modal, Popconfirm, Progress, Row, Segmented, Space, Table, Tag, message,
+  Button, Card, Col, Empty, Form, Grid, Input, Modal, Popconfirm, Progress, Row, Segmented, Space, Switch, Table, Tag, message,
 } from 'antd'
 import { PlusOutlined, LinkOutlined, ArrowRightOutlined } from '@ant-design/icons'
 import {
@@ -271,6 +271,7 @@ export default function Platforms() {
                 <Progress percent={Number(p.pct.toFixed(1))} size="small" style={{ marginTop: 12 }} />
                 <Space size={8} wrap style={{ marginTop: 10 }}>
                   <Tag>{p.holdingCount} 条持仓</Tag>
+                  {p.allow_negative_cash && <Tag color="blue">保证金</Tag>}
                   {p.topHolding && <Tag color="blue">最大：{p.topHolding.name || p.topHolding.symbol}</Tag>}
                 </Space>
                 {p.note && <div style={{ color: '#8c8c8c', marginTop: 10 }}>{p.note}</div>}
@@ -313,6 +314,14 @@ export default function Platforms() {
           </Form.Item>
           <Form.Item name="note" label="备注">
             <Input placeholder="可选，例如账户用途、地区、币种或风险提示" />
+          </Form.Item>
+          <Form.Item
+            name="allow_negative_cash"
+            label="保证金账户（允许负现金）"
+            valuePropName="checked"
+            extra="开启后可先记录买入、再补录卖出资金；出金仍不能使现金为负。"
+          >
+            <Switch />
           </Form.Item>
         </Form>
       </Modal>

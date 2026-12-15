@@ -71,7 +71,7 @@ FinancialSystem/
 ├─ backend/tests/                 Pytest 测试（32 个测试文件）
 │  ├─ conftest.py                 内存 DB + 覆盖 get_session/get_current_user 夹具
 │  ├─ test_position.py            replay_transactions 纯逻辑单测
-│  ├─ test_cash.py                现金账本：初始化/买卖/手填金额/账户币种隔离/编辑删除重算/负余额时间线拒绝
+│  ├─ test_cash.py                现金账本：初始化/买卖/手填金额/账户币种隔离/编辑删除重算/负余额时间线拒绝/保证金账户
 │  ├─ test_research_v2.py         投研预览、追问、版本、跟踪、Worker 子进程
 │  ├─ test_portfolio_chat.py      全账户问答：聚合、情景测算、交易流水回顾、检索门控
 │  ├─ test_security_hardening.py  路径穿越、生产文档关闭、BYOK 地址、异常回显
@@ -83,7 +83,7 @@ FinancialSystem/
    └─ src/
       ├─ main.jsx                 入口（挂载 Router）
       ├─ App.jsx                  布局 + 路由 + 用户菜单（隐私/深色/涨跌色/展示币种/资料/备份）
-      ├─ responsive.css           手机底部导航、卡片、工具栏、筛选与弹窗适配
+      ├─ responsive.css           手机卡片、工具栏、筛选与弹窗适配
       ├─ api/index.js             ★前端唯一 API 层（axios + JWT 拦截器，全部接口在此）
       ├─ constants.js             枚举/常量/隐私打码 fmt
       ├─ holdings.js              derived/manual 持仓展示辅助函数（复用于多个页面）
@@ -115,7 +115,7 @@ FinancialSystem/
 | 表 | 作用 | 关键字段 |
 |---|---|---|
 | `User` | 登录账号 | id, username, email, password_hash, created_at |
-| `Platform` | 资产所在平台 | id, user_id(FK), name, note |
+| `Platform` | 资产所在平台 | id, user_id(FK), name, note, `allow_negative_cash`(保证金账户) |
 | `Holding` | 一条持仓 | platform_id(FK), user_id(FK), currency, asset_type, market, symbol, name, quantity, manual_value, cost_price, cost_value, current_price, prev_close, price_updated_at; `source`(manual/derived), `status`(open/closed), `realized_pnl`, `realized_income` |
 | `Transaction` | 交易流水 | user_id(FK), platform_id(FK), `holding_id`(FK→Holding，系统自动绑定), date, action(buy/sell/adjust/dividend/deposit/withdraw/cash_adjust/other), name, symbol, currency, cash_currency, fx_rate, quantity, price, fee, amount(实际净额，优先于量×价±费), note |
 | `FxRate` | 汇率（pair=USDCNY）| rate, updated_at |
@@ -178,7 +178,7 @@ FinancialSystem/
 
 **锚定规则**：首笔卖出或显式现金记录（cash_adjust/deposit/withdraw/dividend）开始现金追踪。卖出无需先初始化，净额自动入账；开始追踪之前的历史买入不扣现金，避免推测缺失的历史入金。只有历史买入、尚无现金事件的账户 `balance=None`，已有闲置现金可按实际余额校准。
 
-**校验**：`check_cash` 把候选交易并入现有流水按时间线重放，拒绝新增或扩大负余额。旧数据重建后已有的缺口按 `(id,date)` 与修改前余额比较，允许保持或缩小，以便补录入金/校准；修改前流水必须在 ORM 对象更新前复制。出金、买入、回填、编辑、移动账户和删除均校验，不截断负余额。
+**校验**：`check_cash` 把候选交易并入现有流水按时间线重放，拒绝不允许的负余额。普通账户拒绝买入和出金新增或扩大负余额；保证金账户（`platform.allow_negative_cash`）放宽买入，出金仍严格。旧数据重建后已有的缺口按 `(id,date)` 与修改前余额比较，允许保持或由正现金流缩小；修改前流水必须在 ORM 对象更新前复制。回填、编辑、移动账户和删除均校验，不截断负余额。
 
 **回写**：`recalc_cash` 重算后回写 `asset_type=cash` 的 derived 持仓（`manual_value=余额`，未初始化置 None），供总览「现金」占比与总资产合计使用；现金变动不进入每日盈亏。
 
@@ -186,7 +186,7 @@ FinancialSystem/
 
 ### 手机展示与交易行情刷新
 
-`App.jsx` 在小于 768 像素的屏幕显示五栏底部导航；`responsive.css` 处理安全区域、触屏尺寸和窄屏布局。账户详情显示持仓/现金卡片，交易页显示每页 20 条的卡片和折叠筛选，桌面保留表格。总览、账户列表和详情共享并持久化 `DisplaySettingsContext` 的 CNY/USD 展示偏好。
+`App.jsx` 在小于 768 像素的屏幕使用左上角导航抽屉，不再显示底部导航；`responsive.css` 处理安全区域、触屏尺寸和窄屏布局。账户详情显示持仓/现金卡片，交易页显示每页 20 条的卡片和折叠筛选，桌面保留表格。总览、账户列表和详情共享并持久化 `DisplaySettingsContext` 的 CNY/USD 展示偏好。
 
 总览首屏顺序为「总资产 → 数据提醒 → 组合概况 → 持仓重点」；手机端额外显示 44px 快捷操作，并把「今日归因 / 数据状态」和「自动刷新」折叠。聚合逻辑在 `frontend/src/dashboard.js`，复用 `/api/summary` 与 `/api/holdings`，不新增后端接口。
 

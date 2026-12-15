@@ -506,16 +506,6 @@ export default function App() {
             </ColorSchemeContext.Provider>
           </DisplaySettingsContext.Provider>
         </Content>
-        {isMobile && (
-          <nav className="mobile-bottom-nav" aria-label="主要导航">
-            {navItems.map((item, index) => (
-              <Link key={item.key} to={item.key} aria-current={selected === item.key ? 'page' : undefined}>
-                {item.icon}
-                <span>{['总览', '账户', '交易', '投研', '笔记'][index]}</span>
-              </Link>
-            ))}
-          </nav>
-        )}
       </Layout>
 
       {/* 个人资料 Drawer */}

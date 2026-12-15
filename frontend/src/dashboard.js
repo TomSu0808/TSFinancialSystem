@@ -130,3 +130,13 @@ export function compositionChips(summary) {
       pct: `${((d.value / total) * 100).toFixed(1)}%`,
     }))
 }
+
+// 带负值的类别构成：饼图无法表达负现金流，改用带符号金额列表。
+export function signedComposition(summary) {
+  const rows = (summary?.by_type || []).map((row) => ({
+    key: row.asset_type,
+    label: row.asset_type,
+    value: row.display_total,
+  }))
+  return rows.some((row) => row.value < 0) ? rows : null
+}

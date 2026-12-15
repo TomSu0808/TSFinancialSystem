@@ -38,6 +38,18 @@ export const cashFlow = (t) => {
 export const projectedBalance = (currentBalance, flow) =>
   (currentBalance == null || flow == null) ? null : currentBalance + flow
 
+// 交易后现金提示：已初始化且为负时，区分保证金账户与普通账户。
+// tone: 'info' 尚未追踪 / 'ok' 非负 / 'margin' 保证金可保存 / 'warning' 普通账户需核对。
+export const cashBalanceNotice = ({ initialized, balance, allowNegative }) => {
+  if (!initialized || balance == null) {
+    return { tone: 'info', text: '尚无现金基准；补录历史交易时以保存后的账本为准。' }
+  }
+  if (balance >= 0) return { tone: 'ok', text: '' }
+  return allowNegative
+    ? { tone: 'margin', text: '该账户允许负现金（保证金），可保存这笔交易。' }
+    : { tone: 'warning', text: '交易后现金为负；请检查流水，或在账户设置中开启保证金账户。' }
+}
+
 // 按 (platform_id, symbol, currency) 精确匹配唯一持仓；未匹配返回 null。
 export const findHolding = (holdings, platformId, symbol, currency) => {
   if (platformId == null || !symbol) return null

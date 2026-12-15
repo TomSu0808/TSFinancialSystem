@@ -10,6 +10,7 @@ import {
   mergeSources,
   versionLabel,
   dataAsOf,
+  researchMetaLine,
 } from '../src/research.js'
 
 test('four research task entries map to existing templates', () => {
@@ -64,6 +65,13 @@ test('data as of prefers explicit report cutoff', () => {
   assert.equal(dataAsOf({
     input_snapshot_json: JSON.stringify({ data_cutoff: '2026-10-25' }),
   }), '2026-10-25')
+})
+
+test('researchMetaLine omits empty metadata', () => {
+  assert.equal(researchMetaLine({ report_language: 'zh' }), '中文报告')
+  assert.equal(researchMetaLine({
+    report_language: 'en', execution_mode: 'multi_agent', provider: 'gpt',
+  }), 'English Report · 多 Agent · gpt')
 })
 
 test('source status parses and unknown returns null', () => {

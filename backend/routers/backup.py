@@ -46,7 +46,8 @@ def export_backup(
         "snapshots": [r.model_dump(mode="json", exclude={"id", "user_id"}) for r in session.exec(select(Snapshot).where(Snapshot.user_id == user.id)).all()],
         "exported_at": datetime.utcnow().isoformat(),
         "username": user.username,
-        "platforms": [{"ref": p.id, "name": p.name, "note": p.note} for p in plats],
+        "platforms": [{"ref": p.id, "name": p.name, "note": p.note,
+                       "allow_negative_cash": p.allow_negative_cash} for p in plats],
         "holdings": [
             {
                 "platform_ref": h.platform_id,
@@ -201,7 +202,8 @@ def import_backup(
     # 2) 重建平台并记录 旧ref -> 新id
     ref_map: Dict[Any, int] = {}
     for p in data.platforms:
-        plat = Platform(user_id=user.id, name=p.get("name", ""), note=p.get("note"))
+        plat = Platform(user_id=user.id, name=p.get("name", ""), note=p.get("note"),
+                        allow_negative_cash=bool(p.get("allow_negative_cash", False)))
         session.add(plat)
         session.commit()
         session.refresh(plat)

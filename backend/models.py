@@ -92,6 +92,7 @@ class Platform(SQLModel, table=True):
     user_id: Optional[int] = Field(default=None, foreign_key="user.id", index=True)
     name: str = Field(index=True)
     note: Optional[str] = None
+    allow_negative_cash: bool = False  # 保证金账户：允许买入造成负现金
 
 
 class Holding(SQLModel, table=True):
@@ -209,11 +210,13 @@ class Note(SQLModel, table=True):
 class PlatformCreate(SQLModel):
     name: str
     note: Optional[str] = None
+    allow_negative_cash: bool = False
 
 
 class PlatformUpdate(SQLModel):
     name: Optional[str] = None
     note: Optional[str] = None
+    allow_negative_cash: Optional[bool] = None
 
 
 class HoldingCreate(SQLModel):

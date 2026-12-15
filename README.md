@@ -24,7 +24,7 @@ TSFinancialSystem brings portfolio tracking, transaction-ledger accounting, mark
 | Area | Capabilities |
 | --- | --- |
 | **Portfolio** | Manage brokers, banks, wallets, funds, stocks, bonds, crypto, cash, and multiple display currencies. |
-| **Ledger** | Replay buy, sell, dividend, deposit, withdrawal, and cash-adjustment transactions into holdings, cost basis, realized P&L, and cash balances. |
+| **Ledger** | Replay buy, sell, dividend, deposit, withdrawal, and cash-adjustment transactions into holdings, cost basis, realized P&L, and cash balances. Margin-enabled accounts may record a stock buy before the funding sale; withdrawals still cannot leave negative cash. |
 | **Research** | Run company research, earnings reviews, portfolio reviews, and thesis tracking with GPT or DeepSeek. DeepSeek uses `deepseek-flash` (V4.1-Flash-1017). |
 | **Review** | Save structured reports, sources, follow-up conversations, versioned updates, action items, and decision notes. |
 

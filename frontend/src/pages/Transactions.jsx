@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useLocation } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import {
   Button, Card, Collapse, DatePicker, Drawer, Empty, Form, Grid, Input, InputNumber, Modal, Pagination, Popconfirm,
-  Radio, Select, Space, Spin, Steps, Table, Tag, Tooltip, Typography, Upload, message,
+  Radio, Select, Space, Spin, Steps, Table, Tag, Tooltip, Typography, Upload, Alert, message,
 } from 'antd'
 import { InboxOutlined, PlusOutlined, UploadOutlined } from '@ant-design/icons'
 import dayjs from 'dayjs'
@@ -14,7 +14,7 @@ import {
 import {
   CURRENCIES, TXN_ACTIONS, TXN_ACTION_LABEL, CURRENCY_SYMBOL, fmt,
 } from '../constants'
-import { cashFlow, projectedBalance, holdingStatus, projectedQuantity, settleCurrency } from '../cash'
+import { cashBalanceNotice, cashFlow, projectedBalance, holdingStatus, projectedQuantity, settleCurrency } from '../cash'
 import { useColorScheme } from '../colorScheme.jsx'
 
 const ACTION_COLOR = {
@@ -47,12 +47,14 @@ export default function Transactions() {
   const isMobile = !screens.md
   const [mobilePage, setMobilePage] = useState(1)
   const location = useLocation()
+  const navigate = useNavigate()
   const [data, setData] = useState([])
   const [platforms, setPlatforms] = useState([])
   const [loading, setLoading] = useState(false)
   const [open, setOpen] = useState(false)
   const [saving, setSaving] = useState(false)
   const [editing, setEditing] = useState(null)
+  const [submitError, setSubmitError] = useState('')
   const [form] = Form.useForm()
   const selectedAction = Form.useWatch('action', form)
   const isAdjustment = selectedAction === 'adjust'
@@ -107,10 +109,72 @@ export default function Transactions() {
   const cashBalance = cashAcct?.initialized ? cashAcct.balance : null
   const projBalance = projectedBalance(cashBalance, flow)
   const sym = CURRENCY_SYMBOL[cashCur] || ''
+  const wPlatform = platforms.find((p) => p.id === wPlatformId)
+  const marginAccount = !!wPlatform?.allow_negative_cash
   const showCashBlock = flow != null && (
     isTrade ? (wAmount != null || (wQuantity != null && wPrice != null))
       : ['deposit', 'withdraw', 'dividend'].includes(selectedAction) ? wAmount != null
         : false
+  )
+  const balanceNotice = showCashBlock && cashAcct?.initialized && cashBalance != null
+    ? cashBalanceNotice({ initialized: true, balance: projBalance, allowNegative: marginAccount })
+    : null
+
+  const settlementFields = supportsSettlement && (
+    <Space className="mobile-form-row" style={{ display: 'flex' }} align="start">
+      <Form.Item
+        name="cash_currency"
+        label="结算币种（可选）"
+        style={{ flex: 1 }}
+        extra={isCrossCurrency
+          ? `按 ${wCurrency} 计价，现金按 ${cashCur} 收付`
+          : '港股通：港股用港币计价、人民币结算时选 CNY'}
+      >
+        <Select
+          allowClear
+          placeholder={`默认 ${wCurrency || '同计价币种'}`}
+          options={CURRENCIES}
+          onChange={(v) => {
+            if (!v || v === form.getFieldValue('currency')) {
+              form.setFieldsValue({ fx_rate: null })
+            } else {
+              const rate = crossRate(form.getFieldValue('currency'), v)
+              form.setFieldsValue({ fx_rate: rate != null ? Number(rate.toFixed(6)) : null })
+            }
+          }}
+        />
+      </Form.Item>
+      {isCrossCurrency && (
+        <Form.Item
+          name="fx_rate"
+          label={`结算汇率（1 ${wCurrency} = ? ${cashCur}）`}
+          style={{ flex: 1 }}
+          extra="留空按当前汇率估算"
+        >
+          <InputNumber min={0} step={0.0001} style={{ width: '100%' }} placeholder="如 0.9200" />
+        </Form.Item>
+      )}
+    </Space>
+  )
+
+  const amountField = showsAmount && (
+    <Form.Item
+      name="amount"
+      label={isCashAdjust ? '现金余额（绝对余额）'
+        : ['deposit', 'withdraw', 'dividend'].includes(selectedAction)
+          ? `金额${isCrossCurrency ? `（${cashCur}）` : ''}`
+          : `实际结算金额（可选${isCrossCurrency ? `，${cashCur}` : ''}，留空按 量×价±费${isCrossCurrency ? '×汇率' : ''} 估算）`}
+      rules={amountRequired ? [{ required: true, message: '请填写金额' }] : []}
+    >
+      <InputNumber min={0} style={{ width: '100%' }} placeholder={
+        isCashAdjust ? '该时点现金余额'
+          : selectedAction === 'deposit' ? '入金金额'
+            : selectedAction === 'withdraw' ? '出金金额'
+              : selectedAction === 'dividend' ? `分红/利息金额${isCrossCurrency ? `（${cashCur}）` : ''}`
+                : isCrossCurrency ? `券商实际扣款 ${cashCur}，留空按汇率估算`
+                  : '留空则按 量×价±费 自动估算'
+      } />
+    </Form.Item>
   )
 
   const holdingOptions = useMemo(() => (
@@ -214,14 +278,16 @@ export default function Transactions() {
     load({})
   }
 
-  const openAdd = () => {
+  const openAdd = (action = 'buy') => {
     setEditing(null)
+    setSubmitError('')
     form.resetFields()
-    form.setFieldsValue({ action: 'buy', currency: 'CNY', cash_currency: null, fx_rate: null, date: dayjs() })
+    form.setFieldsValue({ action, currency: 'CNY', cash_currency: null, fx_rate: null, date: dayjs() })
     setOpen(true)
   }
   const openEdit = (r) => {
     setEditing(r)
+    setSubmitError('')
     form.setFieldsValue({ ...r, date: r.date ? dayjs(r.date) : null })
     setOpen(true)
   }
@@ -252,6 +318,7 @@ export default function Transactions() {
       payload.fx_rate = null
     }
     setSaving(true)
+    setSubmitError('')
     try {
       if (editing) await updateTransaction(editing.id, payload)
       else await createTransaction(payload)
@@ -261,7 +328,9 @@ export default function Transactions() {
       load()
       loadRefs()
     } catch (e) {
-      message.error('保存失败：' + (e.response?.data?.detail || e.message))
+      const detail = e.response?.data?.detail || e.message
+      setSubmitError(detail)
+      message.error('保存失败：' + detail)
     } finally {
       setSaving(false)
     }
@@ -522,7 +591,9 @@ export default function Transactions() {
 
   const transactionControls = <div className={isMobile ? 'mobile-toolbar' : 'desktop-toolbar'}>
     <Button icon={<UploadOutlined />} onClick={openImportWizard}>导入交易</Button>
-    <Button type="primary" icon={<PlusOutlined />} onClick={openAdd}>记一笔</Button>
+    <Button type="primary" icon={<PlusOutlined />} onClick={() => openAdd('buy')}>记录买入</Button>
+    <Button onClick={() => openAdd('sell')}>记录卖出</Button>
+    <Button onClick={() => openAdd('deposit')}>其他记录</Button>
   </div>
 
   const filterControls = (
@@ -609,16 +680,31 @@ export default function Transactions() {
 
       {/* 记一笔 / 编辑 Modal */}
       <Modal
-        title={editing ? '编辑交易' : '记一笔交易'}
+        title={editing ? '编辑交易'
+          : selectedAction === 'buy' ? '记录买入'
+            : selectedAction === 'sell' ? '记录卖出'
+              : '记录其他交易'}
         open={open}
         onOk={submit}
         confirmLoading={saving}
-        okText={saving ? '保存并更新行情中' : '保存'}
+        okText={saving ? '保存并更新行情中'
+          : selectedAction === 'buy' ? '保存买入'
+            : selectedAction === 'sell' ? '保存卖出'
+              : '保存'}
         onCancel={() => setOpen(false)}
         destroyOnHidden
         width={560}
       >
         <Form form={form} layout="vertical">
+          {submitError && (
+            <Alert
+              type="error"
+              showIcon
+              message="保存失败"
+              description={submitError}
+              style={{ marginBottom: 12 }}
+            />
+          )}
           {selectedAction === 'sell' && <Typography.Paragraph type="secondary">
             卖出所得自动转为本账户同币种现金，可继续买入，不属于提现。
           </Typography.Paragraph>}
@@ -658,42 +744,7 @@ export default function Transactions() {
             </Form.Item>
           </Space>
 
-          {supportsSettlement && (
-            <Space className="mobile-form-row" style={{ display: 'flex' }} align="start">
-              <Form.Item
-                name="cash_currency"
-                label="结算币种（可选）"
-                style={{ flex: 1 }}
-                extra={isCrossCurrency
-                  ? `按 ${wCurrency} 计价，现金按 ${cashCur} 收付`
-                  : '港股通：港股用港币计价、人民币结算时选 CNY'}
-              >
-                <Select
-                  allowClear
-                  placeholder={`默认 ${wCurrency || '同计价币种'}`}
-                  options={CURRENCIES}
-                  onChange={(v) => {
-                    if (!v || v === form.getFieldValue('currency')) {
-                      form.setFieldsValue({ fx_rate: null })
-                    } else {
-                      const rate = crossRate(form.getFieldValue('currency'), v)
-                      form.setFieldsValue({ fx_rate: rate != null ? Number(rate.toFixed(6)) : null })
-                    }
-                  }}
-                />
-              </Form.Item>
-              {isCrossCurrency && (
-                <Form.Item
-                  name="fx_rate"
-                  label={`结算汇率（1 ${wCurrency} = ? ${cashCur}）`}
-                  style={{ flex: 1 }}
-                  extra="留空按当前汇率估算"
-                >
-                  <InputNumber min={0} step={0.0001} style={{ width: '100%' }} placeholder="如 0.9200" />
-                </Form.Item>
-              )}
-            </Space>
-          )}
+          {!isTrade && settlementFields}
 
           {isTrade && (
             <Form.Item label="选择已有持仓（可选）">
@@ -764,25 +815,26 @@ export default function Transactions() {
             </Space>
           )}
 
-          {showsAmount && (
-            <Form.Item
-              name="amount"
-              label={isCashAdjust ? '现金余额（绝对余额）'
-                : ['deposit', 'withdraw', 'dividend'].includes(selectedAction)
-                  ? `金额${isCrossCurrency ? `（${cashCur}）` : ''}`
-                  : `金额（可选${isCrossCurrency ? `，${cashCur} 实际结算额` : ''}，留空按 量×价±费${isCrossCurrency ? '×汇率' : ''} 估算）`}
-              rules={amountRequired ? [{ required: true, message: '请填写金额' }] : []}
-            >
-              <InputNumber min={0} style={{ width: '100%' }} placeholder={
-                isCashAdjust ? '该时点现金余额'
-                  : selectedAction === 'deposit' ? '入金金额'
-                    : selectedAction === 'withdraw' ? '出金金额'
-                      : selectedAction === 'dividend' ? `分红/利息金额${isCrossCurrency ? `（${cashCur}）` : ''}`
-                        : isCrossCurrency ? `券商实际扣款 ${cashCur}，留空按汇率估算`
-                          : '留空则按 量×价±费 自动估算'
-              } />
-            </Form.Item>
+          {isTrade && (
+            <Collapse
+              size="small"
+              ghost
+              defaultActiveKey={editing && (editing.cash_currency || editing.amount != null) ? ['settlement'] : []}
+              items={[{
+                key: 'settlement',
+                label: <span style={{ fontSize: 12 }}>结算（可选）</span>,
+                children: (
+                  <div>
+                    {settlementFields}
+                    {amountField}
+                  </div>
+                ),
+              }]}
+              style={{ marginBottom: 8 }}
+            />
           )}
+
+          {!isTrade && amountField}
 
           {showCashBlock && (
             <div style={{ background: '#fafafa', border: '1px solid #f0f0f0', borderRadius: 6, padding: '8px 12px', marginBottom: 12 }}>
@@ -801,7 +853,9 @@ export default function Transactions() {
                     预计交易后余额：
                     <b>{fmt(projBalance)} {sym}</b>
                     {projBalance != null && projBalance < 0 && (
-                      <Tag color="red" style={{ marginLeft: 8 }}>将为负</Tag>
+                      <Tag color={marginAccount ? 'blue' : 'red'} style={{ marginLeft: 8 }}>
+                        {marginAccount ? '保证金允许' : '将为负'}
+                      </Tag>
                     )}
                   </div>
                 ) : (
@@ -809,6 +863,16 @@ export default function Transactions() {
                     {selectedAction === 'sell'
                       ? '本笔卖出净额将自动记入现金，无需先初始化；已有闲置现金可另行校准。'
                       : '尚无现金基准；请在账户详情校准已有现金，以完整追踪买入支出。'}
+                    {wPlatformId != null && (
+                      <Button
+                        size="small"
+                        type="link"
+                        style={{ paddingInline: 0, height: 'auto' }}
+                        onClick={() => navigate(`/platforms/${wPlatformId}`, { state: { openCashAdjust: cashCur } })}
+                      >
+                        去初始化现金基准
+                      </Button>
+                    )}
                   </div>
                 )
               ) : (
@@ -817,6 +881,9 @@ export default function Transactions() {
                     ? '本笔卖出将自动建立同币种现金账户并记入净额。'
                     : '暂无该币种现金流水；已有闲置现金可在账户详情校准。'}
                 </div>
+              )}
+              {balanceNotice?.text && (
+                <div className={`cash-notice cash-notice-${balanceNotice.tone}`}>{balanceNotice.text}</div>
               )}
             </div>
           )}

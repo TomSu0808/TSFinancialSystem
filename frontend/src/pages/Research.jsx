@@ -26,7 +26,7 @@ import { useDisplaySettings } from '../displaySettings.jsx'
 import {
   TASK_ENTRIES, RESEARCH_STATUS, parseStructuredReport, parseMultiAgent,
   parseSourceStatus, parseUsage, parseBudget, parseSnapshot, sourceList,
-  evidenceLabel, isActiveStatus, dataAsOf, mergeSources,
+  evidenceLabel, isActiveStatus, dataAsOf, mergeSources, researchMetaLine,
 } from '../research'
 
 const { TextArea } = Input
@@ -601,14 +601,32 @@ export default function Research() {
 
   return (
     <div>
-      <Title level={4} style={{ marginTop: 0 }}>
-        <RobotOutlined style={{ marginRight: 8 }} />
-        AI 投研工作台
-      </Title>
-      <Text type="secondary" style={{ display: 'block', marginBottom: 4 }}>
-        先选任务，再确认研究对象、本次问题和研究方式；提交前可展开查看实际携带的数据。
-      </Text>
-      <Text type="secondary" style={{ display: 'block', fontSize: 11, marginBottom: 16 }}>
+      <div className="research-head">
+        <div>
+          <div className="research-eyebrow"><RobotOutlined /> AI 投研</div>
+          <Title level={3} style={{ margin: '4px 0 6px' }}>研究工作台</Title>
+          <Text type="secondary">
+            选择任务，填写研究对象和本次问题。报告会保存在这里，随时回来核对结论。
+          </Text>
+        </div>
+        <Space wrap>
+          <Button onClick={() => document.getElementById('research-reports')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>
+            最近报告
+          </Button>
+          <Button
+            type="primary"
+            onClick={() => {
+              setViewReport(null)
+              setSelectedTemplate(null)
+              setActiveTask(null)
+              window.scrollTo({ top: 0, behavior: 'smooth' })
+            }}
+          >
+            新建研究
+          </Button>
+        </Space>
+      </div>
+      <Text type="secondary" className="research-disclaimer">
         研究只做记录、分析与复盘，不会下单、撤单、转账或修改持仓/现金/交易。
         Research framework adapted from{' '}
         <a href="https://github.com/xbtlin/ai-berkshire" target="_blank" rel="noreferrer">xbtlin/ai-berkshire</a>
@@ -618,7 +636,7 @@ export default function Research() {
       <Spin spinning={loading}>
         <Card
           size="small"
-          title={<Space><BulbOutlined /><span>今天想研究什么？</span></Space>}
+          title={<Space><BulbOutlined /><span>选择研究任务</span></Space>}
           style={{ marginBottom: 12 }}
           styles={{ body: { padding: 12 } }}
         >
@@ -626,20 +644,18 @@ export default function Research() {
             {TASK_ENTRIES.map((task) => {
               const selected = activeTask === task.key
               return (
-                <Col xs={12} lg={6} key={task.key}>
+                <Col xs={24} sm={12} lg={6} key={task.key}>
                   <Card
                     size="small"
                     hoverable
                     onClick={() => selectTask(task)}
-                    style={{
-                      height: '100%', cursor: 'pointer',
-                      border: selected ? '2px solid #1677ff' : '1px solid #e8e8e8',
-                    }}
-                    styles={{ body: { padding: '12px 12px' } }}
+                    className={`research-task${selected ? ' is-selected' : ''}`}
+                    style={{ height: '100%', cursor: 'pointer' }}
+                    styles={{ body: { padding: '14px 14px' } }}
                   >
-                    <div style={{ fontWeight: 600, fontSize: 15, marginBottom: 4 }}>{task.title}</div>
-                    <div style={{ color: '#666', fontSize: 12, lineHeight: 1.5 }}>{task.desc}</div>
-                    <div style={{ color: '#999', fontSize: 11, marginTop: 6 }}>{task.tools}</div>
+                    <div style={{ fontWeight: 650, fontSize: 15, marginBottom: 4 }}>{task.title}</div>
+                    <div style={{ color: '#5f6b7a', fontSize: 12, lineHeight: 1.55 }}>{task.desc}</div>
+                    <div style={{ color: '#8c96a3', fontSize: 11, marginTop: 8 }}>{task.tools}</div>
                   </Card>
                 </Col>
               )
@@ -695,7 +711,7 @@ export default function Research() {
         </Card>
 
         <Row gutter={16}>
-          {(!viewReport || selectedTemplate) && (
+          {selectedTemplate && (
           <Col xs={24} lg={viewReport ? 8 : 14}>
             {selectedTemplate ? (
               <Card
@@ -1005,7 +1021,9 @@ export default function Research() {
           </Col>
           )}
 
-          <Col xs={24} lg={viewReport ? (selectedTemplate ? 16 : 24) : 10}>
+          <Col xs={24} lg={viewReport
+            ? (selectedTemplate ? 16 : 24)
+            : (selectedTemplate ? 10 : 24)}>
             {viewReport ? (
               <ReportDetail
                 report={viewReport}
@@ -1036,8 +1054,9 @@ export default function Research() {
 function ReportList({ reports, onSelect, onRefresh, onDelete }) {
   return (
     <Card
+      id="research-reports"
       size="small"
-      title={<Space><BookOutlined /><span>已保存报告</span></Space>}
+      title={<Space><BookOutlined /><span>最近报告</span></Space>}
       styles={{ body: { padding: '8px 12px' } }}
     >
       {reports.length === 0 ? (
@@ -1489,15 +1508,11 @@ function ReportDetail({
       )}
       styles={{ body: { padding: '10px 12px' } }}
     >
-      <Space size={6} style={{ marginBottom: 10, flexWrap: 'wrap' }}>
-        <Tag color={st.color}>{st.text}</Tag>
-        <Tag>{report.report_language === 'en' ? 'English Report' : '中文报告'}</Tag>
-        {report.execution_mode === 'multi_agent' ? <Tag color="purple">多 Agent</Tag> : <Tag color="blue">标准研究</Tag>}
-        {report.provider && <Tag color="cyan">{report.provider}</Tag>}
-        {report.model && <Tag color="geekblue">{report.model}</Tag>}
-        {report.template_key && <Tag color="purple">{report.template_key}</Tag>}
-        <Text type="secondary" style={{ fontSize: 11 }}>数据时点 {dataAsOf(report)}</Text>
-      </Space>
+      <div className="research-report-meta">
+        {(report.version || 1) > 1 && <Tag color="gold">v{report.version}</Tag>}
+        <Text type="secondary">{researchMetaLine(report)}</Text>
+        <Text type="secondary">数据时点 {dataAsOf(report)}</Text>
+      </div>
 
       {(report.version || 1) > 1 && (
         <Alert
@@ -1567,11 +1582,7 @@ function ReportDetail({
       {report.report_md && report.execution_mode === 'multi_agent' && <MultiAgentPanel report={report} />}
 
       {report.report_md ? (
-        <div style={{
-          marginBottom: 10, maxHeight: 760, overflowY: 'auto',
-          padding: '18px 20px', border: '1px solid #f0f0f0', borderRadius: 12,
-          background: '#fff', color: '#262626', fontSize: 14, lineHeight: 1.85,
-        }}>
+        <div className="research-reading">
           <Text strong style={{ display: 'block', marginBottom: 8, fontSize: 13 }}>完整报告正文</Text>
           <ReactMarkdown remarkPlugins={[remarkGfm]} components={mdComponents}>
             {report.report_md}

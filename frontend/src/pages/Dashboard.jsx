@@ -19,7 +19,7 @@ import DailyPnlDrawer from '../components/DailyPnlDrawer.jsx'
 import PortfolioChat from '../components/PortfolioChat.jsx'
 import BenchmarkChart from '../components/BenchmarkChart.jsx'
 import { useDisplaySettings } from '../displaySettings.jsx'
-import { buildAttentionItems, topHoldings, compositionChips } from '../dashboard.js'
+import { buildAttentionItems, topHoldings, compositionChips, signedComposition } from '../dashboard.js'
 
 function MetricCard({ label, value, sub, tone }) {
   return (
@@ -196,6 +196,7 @@ export default function Dashboard({ autoRefresh = false }) {
   const attentionItems = buildAttentionItems(summary)
   const holdingRows = topHoldings(holdings, displayCurrency, summary?.rate, 5)
   const chips = compositionChips(summary)
+  const signedTypes = signedComposition(summary)
   const netContribution = (summary?.total ?? 0) - cashTotal
 
   const insights = []
@@ -1012,7 +1013,23 @@ export default function Dashboard({ autoRefresh = false }) {
         <Col xs={24} md={12}>
           <Card loading={loading} title="资产类型占比">
             {summary?.by_type?.length ? (
-              <ReactECharts option={pie(summary.by_type, 'asset_type', (t) => ASSET_TYPE_LABEL[t] || t)} style={{ height: 300 }} notMerge />
+              signedTypes ? (
+                <div className="signed-composition">
+                  {signedTypes.map((row) => (
+                    <div key={row.key} className="signed-composition-row">
+                      <span>{ASSET_TYPE_LABEL[row.key] || row.key}</span>
+                      <b style={{ color: row.value < 0 ? GREEN : undefined }}>
+                        {row.value < 0 ? '−' : ''}{sym}{fmt(Math.abs(row.value))}
+                      </b>
+                    </div>
+                  ))}
+                  <Text type="secondary" style={{ fontSize: 12 }}>
+                    现金为负时按带符号金额展示，不绘制饼图。
+                  </Text>
+                </div>
+              ) : (
+                <ReactECharts option={pie(summary.by_type, 'asset_type', (t) => ASSET_TYPE_LABEL[t] || t)} style={{ height: 300 }} notMerge />
+              )
             ) : (
               <Empty description="添加资产后显示类型占比" />
             )}
