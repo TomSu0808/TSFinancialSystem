@@ -421,7 +421,15 @@ def _run_answer(
         # 短追问沿用上一轮标的；情景追问沿用上一轮的目标价。
         prior_users = [m for m in prior if m.role == "user" and m.content][-2:]
         context_hint = "\n".join(m.content[:300] for m in prior_users)
-        target_price = portfolio_chat_context.extract_target_price(question)
+        # 上一轮问过「最高点」但没给价时，这一轮可能只回一个裸数字（「230」）。
+        bare_price_ok = any(
+            term in (m.content or "")
+            for term in portfolio_chat_context.HISTORIC_HIGH_TERMS
+            for m in prior_users
+        )
+        target_price = portfolio_chat_context.extract_target_price(
+            question, bare_ok=bare_price_ok
+        )
         if target_price is None:
             for message in reversed(
                 [m for m in prior if m.role == "user" and m.content][-3:]

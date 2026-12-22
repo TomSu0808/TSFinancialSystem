@@ -907,3 +907,72 @@ def test_short_followup_inherits_transaction_window(session, user, monkeypatch):
     )
     assert "## 交易流水" in result.txn_md
     assert "150.00 USD" in result.txn_md  # 跟随窗口应为近 30 天，含今天的买入
+
+
+# ---- 情景追问：口语化目标价与「历史最高价」 ----
+
+def test_extract_target_price_bare_number_followup():
+    # 用户先问「假如 NVDA 回到最高点」，被追问后只回「230 美元 / 230」
+    assert ctx.extract_target_price("230美元一股") == 230.0
+    assert ctx.extract_target_price("230") is None  # 裸数字默认不猜，避免误取
+    # 但上一轮问过「最高点」时，裸数字就是目标价回答。
+    assert ctx.extract_target_price("230", bare_ok=True) == 230.0
+
+
+def test_scenario_falls_back_to_single_open_holding(session, user):
+    # 「回到最高点能赚多少」里没有标的，但账户只有一只票时不应丢情景。
+    p = _platform(session, user, "账户")
+    h = _holding(
+        session, user, p, symbol="NVDA", name="NVIDIA Corp",
+        quantity=321.66, cost_price=156.10, current_price=141.22,
+        price_updated_at=datetime.utcnow(),
+    )
+    result = ctx.build_chat_context(
+        session, user, "假如nvda回到最高点 我能赚多少钱", Currency.CNY,
+        target_price=230.0,
+    )
+    assert [x.id for x in result.referenced_holdings] == [h.id]
+    assert "情景测算" in result.scenario_md
+    assert "73,981" in result.scenario_md
+
+
+def test_scenario_skips_restore_followup_message(session, user):
+    # 「那你联网」这类追问不该把上一轮的目标价带丢。
+    p = _platform(session, user, "账户")
+    _holding(
+        session, user, p, symbol="NVDA", name="NVIDIA Corp",
+        quantity=100, cost_price=100, current_price=150,
+        price_updated_at=datetime.utcnow(),
+    )
+    result = ctx.build_chat_context(
+        session, user, "那你联网", Currency.CNY, target_price=210.0,
+    )
+    assert "情景测算" in result.scenario_md
+    assert "11,000.00 USD" in result.scenario_md
+
+
+def test_scenario_unmeasurable_states_reason(session, user):
+    # 手填市值的持仓没有股数，给目标价也测算不出来，块里必须写明原因。
+    p = _platform(session, user, "账户")
+    h = _holding(session, user, p, symbol="NVDA", name="英伟达")
+    h.manual_value = 1000.0
+    session.add(h)
+    session.commit()
+    facts = ctx.build_scenario_facts([h], 230.0)
+    assert "未能计算" in facts
+    assert "手填市值" in facts
+
+
+def test_historic_high_question_asks_for_target_price(session, user):
+    # 「回到最高点」没有数据源，应提示用户给目标价，而不是留给模型自由发挥。
+    p = _platform(session, user, "账户")
+    _holding(
+        session, user, p, symbol="NVDA", name="英伟达",
+        quantity=100, cost_price=100, current_price=141.22,
+        price_updated_at=datetime.utcnow(),
+    )
+    result = ctx.build_chat_context(
+        session, user, "假如nvda回到最高点 我能赚多少钱", Currency.CNY,
+    )
+    assert "历史最高价" in result.scenario_md
+    assert "请给出目标价" in result.scenario_md
