@@ -18,6 +18,18 @@
 
 <!-- 在下面这条横线下方追加新记录，保持最新在最上 -->
 
+## [发布] - 2026-12-22 情景追问修复上线
+
+### 类型：🚀发布
+
+- **改了什么**：将提交 `300ba75` 推送到 GitHub `main`，并部署到 Fly.io `tsfinancialsystem`（机器 `683e091cd24098`，版本 41，镜像 `deployment-01MAEA0PM8WGP3DQR4XXW0MZVF`）。
+- **为什么**：线上问答对「如果涨到 230 美元能赚多少」反复拒答，用户已给出目标价仍答"情景测算缺失"。
+- **影响范围**：GitHub `TomSu0808/TSFinancialSystem`；Fly.io `tsfinancialsystem`。
+- **注意事项**：
+  - 无需数据库迁移；无新增依赖。
+  - 验证通过：后端 `pytest` 523 项全部通过；`flyctl status` 版本 41 且机器 started；`/api/health` 返回 `{"status":"ok"}`；容器内 `grep` 确认 `/app/backend/portfolio_chat_context.py` 含新增的 `HISTORIC_HIGH_TERMS`。
+  - 部署时 `flyctl` 报 DNS 校验超时，属本机 DNS(UDP 8.8.8.8) 不通，不影响已通过的健康检查。
+
 ## [未发布] - 2026-12-22 情景追问不再丢目标价
 
 ### 类型：🐛修复
