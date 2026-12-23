@@ -267,14 +267,26 @@ BARE_PRICE_RE = re.compile(
 )
 
 
+# 追问句尾常见的语气词与标点：「250 USD/股 呢？」「230吧」。
+FOLLOWUP_TAIL_RE = re.compile(r"(?:呢|吧|啊|呀|嘛|哈|的话|的话呢|的话呢？)$")
+EDGE_PUNCT_RE = re.compile(r"^[\s。．.！!？?~～…]+|[\s。．.！!？?~～…]+$")
+
+
+def _strip_followup_tail(q: str) -> str:
+    text = EDGE_PUNCT_RE.sub("", q or "")
+    text = FOLLOWUP_TAIL_RE.sub("", text)
+    return EDGE_PUNCT_RE.sub("", text).strip()
+
+
 def _bare_price_followup(q: str, bare_ok: bool = False) -> Optional[float]:
-    match = BARE_PRICE_RE.match(q or "")
+    text = _strip_followup_tail(q)
+    match = BARE_PRICE_RE.match(text)
     if not match:
         return None
     has_unit = (
         match.group(2)
-        or any(unit in q for unit in ("/股", "每股", "一股"))
-        or (q or "").lstrip()[:1] in ("$", "￥")
+        or any(unit in text for unit in ("/股", "每股", "一股"))
+        or text.lstrip()[:1] in ("$", "￥")
     )
     if not has_unit and not bare_ok:
         return None
@@ -317,19 +329,24 @@ def extract_target_price(question: str, bare_ok: bool = False) -> Optional[float
 def build_scenario_facts(
     referenced: List[Holding],
     target_price: Optional[float],
+    target_map: Optional[Dict[tuple, float]] = None,
+    price_label: str = "目标价",
 ) -> str:
-    """按用户给出的目标价预先算好情景盈亏，避免让模型自己做换算。
+    """按用户给出的目标价（或逐标的的 52 周最高价）预先算好情景盈亏，避免模型换算。
 
     给了目标价却算不出来时，不返回空块，而是写成「未能计算 + 原因」，
     这样模型能照实说明卡在哪，而不是笼统地说事实块缺失。
     """
-    if target_price is None:
+    if target_price is None and not target_map:
         return ""
     if not referenced:
+        shown = (
+            _money(target_price, "USD") if target_price is not None else price_label
+        )
         return (
             "## 情景测算（未能计算）\n\n"
-            f"- 没有识别到可测算的持仓标的，无法给出 {_money(target_price, 'USD')}"
-            " 目标价下的盈亏；请指出标的名称或代码。\n"
+            f"- 没有识别到可测算的持仓标的，无法给出 {shown} 下的盈亏；"
+            "请指出标的名称或代码。\n"
             "- 不得自行用股数×价差估算。"
         )
     groups: Dict[tuple, Dict[str, Any]] = {}
@@ -373,7 +390,9 @@ def build_scenario_facts(
         if has_valuation(h):
             g["mv"] += market_value(h)
 
-    lines: List[str] = ["## 情景测算（后端按给定目标价计算，勿重算）"]
+    lines: List[str] = [
+        f"## 情景测算（后端按{price_label}计算，勿重算）"
+    ]
     produced = False
     for g in groups.values():
         if g["qty_missing"] or g["qty"] <= 0:
@@ -381,11 +400,21 @@ def build_scenario_facts(
                 f"- {g['symbol']}：持股数量缺失或为 0，无法算目标市值。"
             )
             continue
+        price = (
+            target_map.get((g["market"], g["symbol"]))
+            if target_map is not None else target_price
+        )
+        if price is None:
+            skipped.append(
+                f"- {g['symbol']}：取不到{price_label}（行情源未返回），"
+                "无法测算该标的。"
+            )
+            continue
         cur = g["currency"]
-        target_mv = target_price * g["qty"]
+        target_mv = price * g["qty"]
         parts = [
             f"- {g['symbol']}（{g['market']}:{g['symbol']}）· {cur}："
-            f"持股 {_qty(g['qty'])}；目标价 {_money(target_price, cur)}/股"
+            f"持股 {_qty(g['qty'])}；{price_label} {_money(price, cur)}/股"
             f"→ 目标市值 {_money(target_mv, cur)}"
         ]
         if g["cost_missing"] or g["cost"] <= 0:
@@ -403,16 +432,24 @@ def build_scenario_facts(
         lines.append(parts[0] + "；" + "；".join(parts[1:]) + "。")
         produced = True
     if not produced:
+        shown = (
+            f"目标价 {_money(target_price, 'USD')}/股"
+            if target_price is not None else price_label
+        )
         return "\n".join(
             [
                 "## 情景测算（未能计算）",
                 "",
-                f"目标价 {_money(target_price, 'USD')}/股已收到，但以下持仓无法测算：",
+                f"{shown} 已确定，但以下持仓无法测算：",
                 *skipped,
                 "",
                 "- 不得自行用股数×价差估算；请按上述原因向用户说明缺什么。",
             ]
         )
+    if skipped:
+        lines.append("")
+        lines.append("### 以下标的不计入测算")
+        lines.extend(skipped)
     return "\n".join(lines)
 
 
@@ -906,6 +943,31 @@ def refresh_quotes(session: Session, holdings: List[Holding]) -> Dict[str, Any]:
     }
 
 
+def _high_52w_targets(holdings: List[Holding]) -> Dict[tuple, float]:
+    """按行情源返回的近 52 周最高价给每个 (market, symbol) 一个目标价。
+
+    只在用户问「回到最高点」且没给具体价格时使用；取不到的不放进去。
+    """
+    out: Dict[tuple, float] = {}
+    for h in holdings:
+        if h.status != HoldingStatus.open or h.manual_value is not None:
+            continue
+        symbol = (h.symbol or "").strip()
+        if not symbol or h.market == Market.NONE:
+            continue
+        key = (_enum_value(h.market), symbol.upper())
+        if key in out:
+            continue
+        try:
+            quote = fetch_quote(key[0], symbol)
+        except Exception:
+            quote = None
+        high = (quote or {}).get("high_52w")
+        if high and float(high) > 0:
+            out[key] = float(high)
+    return out
+
+
 def build_symbol_facts(
     holdings: List[Holding],
     platforms: Dict[int, str],
@@ -1111,7 +1173,10 @@ def build_chat_context(
     open_holdings = [h for h in holdings if h.status == HoldingStatus.open]
     # 情景追问只给了目标价、没提标的（「230美元一股」「那你联网」）：
     # 账户里能测算的标的有且只有一个时直接用它，不因为少说一句标的就丢情景。
-    if not referenced and target_price is not None:
+    if not referenced and (
+        target_price is not None
+        or any(term in (question or "") for term in HISTORIC_HIGH_TERMS)
+    ):
         measurable = [
             h for h in open_holdings
             if (h.symbol or "").strip()
@@ -1131,17 +1196,24 @@ def build_chat_context(
     to_cny, _usdcny, _fx_updated_at = get_to_cny_rates(session)
     facts = build_symbol_facts(holdings, platforms, display_currency, to_cny, refresh_summary)
     scenario = build_scenario_facts(referenced, target_price)
-    # 「回到最高点」类问题：系统没有历史最高价数据，明确说明并请用户给目标价，
-    # 避免模型拿「事实块缺失」当借口、或自己编一个前高。
     if not scenario and target_price is None and any(
         term in (question or "") for term in HISTORIC_HIGH_TERMS
     ):
-        scenario = (
-            "## 情景测算（未能计算）\n\n"
-            "- 系统没有历史最高价数据，无法据此测算盈亏；请给出目标价"
-            "（例如「230 美元一股」或「230」）。\n"
-            "- 不得自行估算「最高点」的价格。"
-        )
+        # 「回到最高点」：用行情源返回的近 52 周最高价做情景测算；
+        # 取不到时明确说明，避免模型编一个前高或含糊拒答。
+        high_map = _high_52w_targets(referenced or open_holdings)
+        if high_map:
+            scenario = build_scenario_facts(
+                referenced or open_holdings, None,
+                target_map=high_map, price_label="近 52 周最高价",
+            )
+        else:
+            scenario = (
+                "## 情景测算（未能计算）\n\n"
+                "- 取不到近 52 周最高价（行情源未返回或标的非美股/港股），"
+                "无法据此测算；请给出目标价（例如「230 美元一股」或「230」）。\n"
+                "- 不得自行估算「最高点」的价格。"
+            )
     account = build_account_context(session, user, display_currency, compact=True)
     txn_md = ""
     # 短追问（「整体评价一下」）沿用上一轮的流水窗口，避免重新落到默认 30 天。

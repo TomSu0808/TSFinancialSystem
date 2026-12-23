@@ -91,7 +91,7 @@ def _quote_tencent(market: str, symbol: str) -> Optional[dict]:
         return None
     if price == 0:                          # 0 多为停牌/无效代码
         return None
-    return {
+    quote = {
         "price": price,
         "prev_close": prev_close,
         "name": (fields[1] if len(fields) > 1 else "").strip(),
@@ -99,6 +99,15 @@ def _quote_tencent(market: str, symbol: str) -> Optional[dict]:
             fields[30] if len(fields) > 30 else "", market
         ),
     }
+    # 美股/港股：fields[48]/[49] 是近 52 周最高/最低。A 股同位置是别的字段
+    # （涨跌停价），不做猜测，留空。
+    if market in ("US", "HK") and len(fields) > 49:
+        try:
+            quote["high_52w"] = float(fields[48]) or None
+            quote["low_52w"] = float(fields[49]) or None
+        except ValueError:
+            pass
+    return quote
 
 
 # ---------------- akshare 全市场快照（兜底） ----------------

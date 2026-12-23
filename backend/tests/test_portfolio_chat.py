@@ -963,16 +963,73 @@ def test_scenario_unmeasurable_states_reason(session, user):
     assert "手填市值" in facts
 
 
-def test_historic_high_question_asks_for_target_price(session, user):
-    # 「回到最高点」没有数据源，应提示用户给目标价，而不是留给模型自由发挥。
+def test_historic_high_uses_52w_high(session, user, monkeypatch):
+    # 「回到最高点」用行情源返回的近 52 周最高价测算，不再让用户自己报前高。
     p = _platform(session, user, "账户")
     _holding(
         session, user, p, symbol="NVDA", name="英伟达",
         quantity=100, cost_price=100, current_price=141.22,
         price_updated_at=datetime.utcnow(),
     )
+    monkeypatch.setattr(
+        ctx, "fetch_quote",
+        lambda m, s: {"price": 141.22, "high_52w": 242.98, "low_52w": 118.25},
+    )
     result = ctx.build_chat_context(
         session, user, "假如nvda回到最高点 我能赚多少钱", Currency.CNY,
     )
-    assert "历史最高价" in result.scenario_md
+    assert "近 52 周最高价" in result.scenario_md
+    assert "242.98 USD" in result.scenario_md
+    assert "14,298.00 USD（+142.98%）" in result.scenario_md
+
+
+def test_historic_high_without_quote_explains_missing(session, user, monkeypatch):
+    p = _platform(session, user, "账户")
+    _holding(
+        session, user, p, symbol="NVDA", name="英伟达",
+        quantity=100, cost_price=100, current_price=141.22,
+        price_updated_at=datetime.utcnow(),
+    )
+    monkeypatch.setattr(ctx, "fetch_quote", lambda m, s: {"price": 141.22})
+    result = ctx.build_chat_context(
+        session, user, "假如nvda回到最高点 我能赚多少钱", Currency.CNY,
+    )
+    assert "未能计算" in result.scenario_md
     assert "请给出目标价" in result.scenario_md
+
+
+def test_extract_target_price_trailing_particle():
+    assert ctx.extract_target_price("250 USD/股 呢") == 250.0
+    assert ctx.extract_target_price("250美元一股呢？") == 250.0
+    assert ctx.extract_target_price("250 呢", bare_ok=True) == 250.0
+    assert ctx.extract_target_price("250 呢") is None
+
+
+def test_followup_new_price_replaces_old_scenario(session, user, monkeypatch):
+    # 用户先给了 230，隔天换「250 USD/股 呢」：应以新价重算，不能沿用旧价。
+    p = _platform(session, user, "账户")
+    _holding(
+        session, user, p, symbol="NVDA", name="NVIDIA Corp",
+        quantity=100, cost_price=100, current_price=150,
+        price_updated_at=datetime.utcnow(),
+    )
+    session.add(PortfolioChatMessage(
+        user_id=user.id, role="user",
+        content="假如 nvda 回到最高点 我能赚多少", status="completed",
+    ))
+    session.add(PortfolioChatMessage(
+        user_id=user.id, role="assistant", content="请给出目标价", status="completed",
+    ))
+    session.add(PortfolioChatMessage(
+        user_id=user.id, role="user", content="230 USD/股", status="completed",
+    ))
+    session.commit()
+
+    captured = {}
+    _fake_provider(monkeypatch, captured)
+    message = portfolio_chat.start_question(
+        session, user, "250 USD/股 呢", False, Currency.CNY, run_inline=True,
+    )
+    assert message.status == "completed"
+    assert "25,000.00 USD" in captured["prompt"]
+    assert "15,000.00 USD（+150.00%）" in captured["prompt"]

@@ -430,7 +430,12 @@ def _run_answer(
         target_price = portfolio_chat_context.extract_target_price(
             question, bare_ok=bare_price_ok
         )
-        if target_price is None:
+        asks_historic_high = any(
+            term in (question or "")
+            for term in portfolio_chat_context.HISTORIC_HIGH_TERMS
+        )
+        # 本轮问「回到最高点」时用行情源的 52 周最高价，不沿用上一轮的旧目标价。
+        if target_price is None and not asks_historic_high:
             for message in reversed(
                 [m for m in prior if m.role == "user" and m.content][-3:]
             ):
