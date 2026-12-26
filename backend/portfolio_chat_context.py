@@ -19,6 +19,7 @@ from models import (
 )
 from portfolio_context import build_account_context, get_to_cny_rates
 from price_provider import fetch_quote
+import portfolio_history
 
 # 行情新鲜度：该秒数内视为仍可复用，避免每道题都重新抓价。
 QUOTE_TTL_SECONDS = int(os.getenv("PORTFOLIO_CHAT_QUOTE_TTL_SECONDS", "300"))
@@ -43,6 +44,7 @@ class ChatContext:
     all_holdings: List[Holding]
     scenario_md: str = ""
     txn_md: str = ""
+    history_md: str = ""
 
 
 def _enum_value(value: Any) -> str:
@@ -586,6 +588,34 @@ def _match_txn_window(question: str, today: date) -> Optional[Tuple[date, date, 
         return today - timedelta(days=182), today, "近 182 天"
     if re.search(r"今年|年初至今|过去一年|近一年|最近一年", q):
         return today.replace(month=1, day=1), today, "今年"
+
+    # 月份类：「11月」「11月到现在」「11月1日往后」；可带年份或中文数字。
+    month_match = re.search(
+        r"(?:(\d{4})\s*年\s*)?(\d{1,2}|[一二三四五六七八九十]{1,2})\s*月"
+        r"(?:\s*(\d{1,2})\s*[日号])?",
+        q,
+    )
+    if month_match:
+        token = month_match.group(2)
+        if token.isdigit():
+            month = int(token)
+        elif token in ("十一", "十二"):
+            month = 10 + _CN_NUMERALS[token[-1]]
+        else:
+            month = _CN_NUMERALS.get(token)
+        if month and 1 <= month <= 12:
+            year = int(month_match.group(1)) if month_match.group(1) else (
+                today.year if month <= today.month else today.year - 1
+            )
+            day = int(month_match.group(3)) if month_match.group(3) else 1
+            if not (1 <= day <= 31):
+                day = 1
+            start = date(year, month, day)
+            if any(t in q for t in ("到现在", "到今天", "至今", "以来", "往后", "起", "开始")):
+                return start, today, f"{start.isoformat()} 至今"
+            last_day = (date(year + 1, 1, 1) if month == 12 else date(year, month + 1, 1)) - timedelta(days=1)
+            end = min(last_day, today)
+            return start, end, f"{year}-{month:02d}"
     return None
 
 
@@ -1216,19 +1246,28 @@ def build_chat_context(
             )
     account = build_account_context(session, user, display_currency, compact=True)
     txn_md = ""
-    # 短追问（「整体评价一下」）沿用上一轮的流水窗口，避免重新落到默认 30 天。
+    # 短追问（「整体评价一下」「确认 11 月 1 日往后的」）沿用上一轮意图与窗口；
+    # 追问里给了新时间词时，用新时间重查，避免沿用旧窗口。
     txn_question = question
+    use_txn = is_transaction_question(question, referenced=len(referenced))
     if (
-        not is_transaction_question(question, referenced=len(referenced))
+        not use_txn
         and context_hint
         and len((question or "").strip()) <= 40
         and is_transaction_question(context_hint)
     ):
-        txn_question = context_hint
-    if is_transaction_question(txn_question, referenced=len(referenced)):
+        new_window = _match_txn_window(question or "", local_today())
+        txn_question = question if new_window is not None else context_hint
+        use_txn = True
+    if use_txn:
         date_from, date_to, label = resolve_txn_window(txn_question)
         txn_md = build_transaction_facts(
             session, user, date_from, date_to, label, to_cny,
+        )
+    history_md = ""
+    if portfolio_history.is_history_question(question):
+        history_md = portfolio_history.build_history_facts(
+            session, user, question, today=local_today(),
         )
     now = datetime.utcnow()
     data_as_of = (
@@ -1246,4 +1285,5 @@ def build_chat_context(
         all_holdings=holdings,
         scenario_md=scenario,
         txn_md=txn_md,
+        history_md=history_md,
     )

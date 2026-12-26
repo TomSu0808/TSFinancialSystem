@@ -16,6 +16,7 @@ from sqlmodel import Session, select
 import ai_client
 import portfolio_chat_context
 import portfolio_chat_prompt
+import portfolio_history
 import research_structured
 import research_usage
 import web_search
@@ -502,6 +503,7 @@ def _run_answer(
             or portfolio_chat_context.is_transaction_question(
                 question, referenced=len(chat_ctx.referenced_holdings)
             )
+            or portfolio_history.is_history_question(question)
         )
         effective_search = requested and search_supported and wants_news and not is_quant
         skipped_lookup = requested and not effective_search
@@ -544,6 +546,7 @@ def _run_answer(
             market_quotes_md=market_quotes_md,
             scenario_md=chat_ctx.scenario_md,
             txn_md=chat_ctx.txn_md,
+            history_md=chat_ctx.history_md,
             use_web_search=requested,
             search_supported=search_supported,
             search_skipped=skipped_lookup,

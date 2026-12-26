@@ -229,3 +229,69 @@ def fetch_quote(market, symbol: str) -> Optional[dict]:
     if m == "CRYPTO":
         return _quote_crypto(symbol)
     return None  # NONE 等不抓价
+
+
+# ---------------- 历史日线（区间复盘按当时收盘价） ----------------
+_KLINE_BASE = "https://web.ifzq.gtimg.cn/appstock/app"
+_BARS_CACHE: dict = {}
+_BARS_TTL = 3600  # 秒；历史收盘价一天内几乎不变
+
+
+def _us_kline_code(symbol: str) -> str:
+    """美股 K 线要带交易所后缀（如 usNVDA.OQ）；从实时行情第 3 列取，取不到按 .OQ 试。"""
+    s = symbol.strip().upper()
+    try:
+        r = requests.get(f"https://qt.gtimg.cn/q=us{s}", timeout=10)
+        r.encoding = "gbk"
+        body = r.text.split('="', 1)[1].rstrip('";') if '="' in r.text else ""
+        parts = body.split("~")
+        if len(parts) > 2 and "." in parts[2]:
+            return "us" + parts[2].strip()
+    except Exception:  # noqa: BLE001 — 退回默认后缀
+        pass
+    return f"us{s}.OQ"
+
+
+def fetch_daily_bars(market, symbol: str, count: int = 90):
+    """返回最近 count 根日线 [{"day": "YYYY-MM-DD", "close": float}, ...]（升序）。
+
+    复用腾讯 fqkline（A/港/美）；失败返回 None，由调用方标注缺口。
+    """
+    m = getattr(market, "value", market)
+    s = (symbol or "").strip()
+    if not s or m not in ("A", "HK", "US", "ETF"):
+        return None
+    key = (m, s.upper(), count)
+    cached = _BARS_CACHE.get(key)
+    if cached and time.time() - cached[0] < _BARS_TTL:
+        return cached[1]
+    codes = [_us_kline_code(s)] if m == "US" else [(_tencent_code(m, s) or "")]
+    rows = None
+    for code in codes:
+        if not code:
+            continue
+        try:
+            resp = requests.get(
+                f"{_KLINE_BASE}/fqkline/get",
+                params={"param": f"{code},day,,,{count},qfq"},
+                timeout=15,
+            )
+            resp.raise_for_status()
+            data = (resp.json().get("data") or {}).get(code) or {}
+            raw = data.get("qfqday") or data.get("day") or []
+            parsed = []
+            for row in raw:
+                if isinstance(row, list) and len(row) >= 3:
+                    try:
+                        parsed.append({"day": str(row[0]), "close": float(row[2])})
+                    except (TypeError, ValueError):
+                        continue
+            parsed.sort(key=lambda p: p["day"])
+            if parsed:
+                rows = parsed
+                break
+        except Exception:  # noqa: BLE001 — 换下一个候选代码
+            continue
+    if rows:
+        _BARS_CACHE[key] = (time.time(), rows)
+    return rows

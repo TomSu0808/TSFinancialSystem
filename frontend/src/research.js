@@ -61,6 +61,37 @@ export function parseMultiAgent(report) {
   return safeJson(report?.multi_agent_json, null)
 }
 
+// 报告首屏只放结论、最多两条证据、一条风险、一条下一步；其余收进展开区。
+// 只做去重与挑选，不改写原文；没有结构化摘要时返回 null 由界面降级展示全文。
+export function buildReportBrief(structured) {
+  if (!structured || typeof structured !== 'object' || structured.degraded) return null
+  const norm = (value) => String(value || '').replace(/\s+/g, ' ').trim()
+  const seen = new Set()
+  const summary = norm(structured.summary)
+  if (summary) seen.add(summary)
+  const take = (items, limit) => {
+    const out = []
+    for (const item of items || []) {
+      const text = typeof item === 'string' ? item : item?.text
+      const key = norm(text)
+      if (!key || seen.has(key)) continue
+      seen.add(key)
+      out.push(item)
+      if (out.length >= limit) break
+    }
+    return out
+  }
+  const facts = take(structured.key_facts, 2)
+  const risks = take(structured.risks, 1)
+  const watchRaw = (structured.next_watch && structured.next_watch[0]) ||
+    (structured.tracking && structured.tracking[0]) || null
+  const nextWatch = watchRaw
+    ? (typeof watchRaw === 'string' ? watchRaw : (watchRaw.text || ''))
+    : ''
+  if (!summary && !facts.length && !risks.length && !nextWatch) return null
+  return { summary, facts, risks, nextWatch }
+}
+
 export function parseSourceStatus(report) {
   return safeJson(report?.source_status_json, null)
 }

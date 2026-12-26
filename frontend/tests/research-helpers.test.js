@@ -11,6 +11,7 @@ import {
   versionLabel,
   dataAsOf,
   researchMetaLine,
+  buildReportBrief,
 } from '../src/research.js'
 
 test('four research task entries map to existing templates', () => {
@@ -87,4 +88,30 @@ test('mergeSources keeps only new sources', () => {
     [{ url: 'https://a.example' }, { url: 'https://b.example' }],
   )
   assert.equal(merged.length, 2)
+})
+
+test('report brief keeps conclusion, at most two facts, one risk and one watch', () => {
+  const brief = buildReportBrief({
+    degraded: false,
+    summary: '结论：持有并观察订单。',
+    key_facts: [
+      { text: '结论：持有并观察订单。' }, // 与结论重复，应去重
+      { text: '营收增长 20%', kind: 'fact', source: '财报' },
+      { text: '毛利率 75%', kind: 'fact', source: '财报' },
+      { text: '第三条不该出现在首屏', kind: 'fact', source: '财报' },
+    ],
+    risks: [
+      { text: '订单放缓', kind: 'analysis' },
+      { text: '第二条风险', kind: 'analysis' },
+    ],
+    next_watch: ['下季财报'],
+    impact: '结论：持有并观察订单。',
+  })
+  assert.equal(brief.summary, '结论：持有并观察订单。')
+  assert.equal(brief.facts.length, 2)
+  assert.equal(brief.facts[0].text, '营收增长 20%')
+  assert.equal(brief.risks.length, 1)
+  assert.equal(brief.nextWatch, '下季财报')
+  assert.equal(buildReportBrief({ degraded: true, summary: 'x' }), null)
+  assert.equal(buildReportBrief({ degraded: false, summary: '', key_facts: [] }), null)
 })

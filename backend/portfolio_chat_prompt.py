@@ -13,6 +13,7 @@ def build_prompt(
     market_quotes_md: str = "",
     scenario_md: str = "",
     txn_md: str = "",
+    history_md: str = "",
     use_web_search: bool = False,
     search_supported: bool = False,
     search_skipped: bool = False,
@@ -42,7 +43,7 @@ def build_prompt(
         "## 硬性规则",
         "",
         "1. 所有数字只能直接引用下方「标的全账户合计」「非持仓行情」「情景测算」"
-        "「交易流水」「账户汇总与持仓明细」；不得自行相加、估算、换算后再报。"
+        "「历史盈亏」「交易流水」「账户汇总与持仓明细」；不得自行相加、估算、换算后再报。"
         "情景测算块已按用户给出的目标价算好，可直接引用；不得再自行计算其他情景。"
         "情景测算块标注「未能计算」时，照实转述块里写的原因，不得自行估算或换个说法含糊过去。"
         "事实块没有的，直接说缺失。",
@@ -80,6 +81,9 @@ def build_prompt(
     if txn_md:
         insert_at = parts.index("## 账户汇总与持仓明细")
         parts[insert_at:insert_at] = [txn_md, ""]
+    if history_md:
+        insert_at = parts.index("## 账户汇总与持仓明细")
+        parts[insert_at:insert_at] = [history_md, ""]
     if retrieval_md:
         parts.extend([retrieval_md, ""])
     parts.extend([
@@ -99,6 +103,17 @@ def build_prompt(
             "- 不得编造未出现在事实块里的成本、收益率或基准对比；"
             "事实块不足时直接说明缺少哪项数据。",
             "- 评价限于「操作特征与可观察后果」，不承诺收益，不写成买入/卖出指令。",
+            "",
+        ])
+    if history_md:
+        parts.extend([
+            "## 历史盈亏回答要求",
+            "",
+            "- 直接引用「历史盈亏」块里的区间净盈亏、盈利日/亏损日合计、"
+            "区间累计盈亏最高（含日期）与覆盖说明。",
+            "- 用户问「最高盈利」时报区间内累计盈亏最高值及日期，不要说成单日盈亏；"
+            "缺失日期如实说明，不得把部分覆盖说成整月/整段完整。",
+            "- 不得自行用当前市值或股数×价差估算历史收益。",
             "",
         ])
     parts.extend([

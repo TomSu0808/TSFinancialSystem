@@ -27,6 +27,7 @@ import {
   TASK_ENTRIES, RESEARCH_STATUS, parseStructuredReport, parseMultiAgent,
   parseSourceStatus, parseUsage, parseBudget, parseSnapshot, sourceList,
   evidenceLabel, isActiveStatus, dataAsOf, mergeSources, researchMetaLine,
+  buildReportBrief,
 } from '../research'
 
 const { TextArea } = Input
@@ -1141,9 +1142,26 @@ function EvidenceList({ title, items, empty = '暂无' }) {
   )
 }
 
+function EvidenceRow({ item }) {
+  const label = evidenceLabel(item.kind, item.source_missing)
+  const text = typeof item === 'string' ? item : item.text
+  const source = typeof item === 'string' ? null : item.source
+  return (
+    <div style={{ fontSize: 12, lineHeight: 1.6 }}>
+      <Tag color={label.color} style={{ fontSize: 10 }}>{label.text}</Tag>
+      <span>{text}</span>
+      {source && <Text type="secondary" style={{ fontSize: 11 }}>（来源：{source}）</Text>}
+      {item?.period && <Tag style={{ fontSize: 10, marginLeft: 4 }}>{item.period}</Tag>}
+      {item?.as_of && <Text type="secondary" style={{ fontSize: 11 }}> {item.as_of}</Text>}
+      {item?.source_missing && <Text type="warning" style={{ fontSize: 11 }}> 来源缺失</Text>}
+    </div>
+  )
+}
+
 function StructuredSummary({ report }) {
   const structured = parseStructuredReport(report)
   const snapshot = parseSnapshot(report)
+  const brief = buildReportBrief(structured)
   if (!structured) {
     return (
       <Alert
@@ -1166,78 +1184,130 @@ function StructuredSummary({ report }) {
       />
     )
   }
+  if (!brief) {
+    return (
+      <Alert
+        type="info"
+        showIcon
+        style={{ marginBottom: 10 }}
+        message="该报告未返回可用的结构化要点"
+        description={`以下展示完整报告正文。数据时点：${dataAsOf(report)}。`}
+      />
+    )
+  }
+  const moreItems = [
+    {
+      key: 'more',
+      label: '更多证据、风险与更新对照',
+      children: (
+        <div>
+          <Row gutter={[10, 10]}>
+            <Col xs={24} md={12}>
+              <Card size="small" style={{ height: '100%' }}>
+                <Text strong style={{ fontSize: 12 }}>关键事实与来源</Text>
+                {structured.key_facts?.length
+                  ? <EvidenceList items={structured.key_facts} />
+                  : <div style={{ color: '#999', fontSize: 12, marginTop: 6 }}>未返回结构化事实</div>}
+              </Card>
+            </Col>
+            <Col xs={24} md={12}>
+              <Card size="small" style={{ height: '100%' }}>
+                <Text strong style={{ fontSize: 12 }}>主要风险与反证</Text>
+                {structured.risks?.length
+                  ? <EvidenceList items={structured.risks} />
+                  : <div style={{ color: '#999', fontSize: 12, marginTop: 6 }}>未返回结构化风险</div>}
+              </Card>
+            </Col>
+            <Col xs={24} md={12}>
+              <Card size="small" style={{ height: '100%' }}>
+                <Text strong style={{ fontSize: 12 }}>对持仓/研究目标的影响</Text>
+                <div style={{ marginTop: 6, fontSize: 12, lineHeight: 1.7 }}>
+                  {structured.impact || <Text type="secondary">未提供</Text>}
+                </div>
+              </Card>
+            </Col>
+            <Col xs={24} md={12}>
+              <Card size="small" style={{ height: '100%' }}>
+                <Text strong style={{ fontSize: 12 }}>下一步观察事项</Text>
+                {structured.next_watch?.length
+                  ? <EvidenceList items={structured.next_watch} />
+                  : <div style={{ color: '#999', fontSize: 12, marginTop: 6 }}>未提供</div>}
+              </Card>
+            </Col>
+          </Row>
+          {structured.changes && (
+            <Card size="small" style={{ marginTop: 10, borderColor: '#ffe58f' }}>
+              <Space wrap>
+                <Tag color="gold">更新对照</Tag>
+                {structured.changes.comparison_method === 'deterministic' && <Tag>自动文本对照</Tag>}
+              </Space>
+              <Row gutter={[10, 8]} style={{ marginTop: 8 }}>
+                {[
+                  ['新增事实', 'added_facts'],
+                  ['得到支持的假设', 'assumptions_supported'],
+                  ['被推翻的假设', 'assumptions_invalidated'],
+                  ['结论变化及依据', 'conclusion_changes'],
+                  ['仍未解决的跟踪事项', 'unresolved_tracking'],
+                  ['资料覆盖不足', 'coverage_gaps'],
+                ].map(([label, key]) => (
+                  <Col xs={24} md={12} key={key}>
+                    <Text strong style={{ fontSize: 11 }}>{label}</Text>
+                    {(structured.changes[key] || []).length ? (
+                      <ul style={{ margin: '4px 0 0 18px', padding: 0, fontSize: 12, lineHeight: 1.6 }}>
+                        {structured.changes[key].map((item, index) => <li key={index}>{item}</li>)}
+                      </ul>
+                    ) : (
+                      <div style={{ color: '#999', fontSize: 11 }}>无 / 未提供</div>
+                    )}
+                  </Col>
+                ))}
+              </Row>
+            </Card>
+          )}
+        </div>
+      ),
+    },
+  ]
   return (
     <div style={{ marginBottom: 12 }}>
-      {structured.summary && (
+      {brief.summary && (
         <Card size="small" style={{ marginBottom: 8, background: '#f6ffed', borderColor: '#b7eb8f' }}>
           <Text strong style={{ fontSize: 13 }}>核心结论</Text>
-          <div style={{ marginTop: 4, fontSize: 14, lineHeight: 1.7 }}>{structured.summary}</div>
+          <div style={{ marginTop: 4, fontSize: 14, lineHeight: 1.7 }}>{brief.summary}</div>
         </Card>
       )}
       <Row gutter={[10, 10]}>
-        <Col xs={24} md={12}>
-          <Card size="small" style={{ height: '100%' }}>
-            <Text strong style={{ fontSize: 12 }}>关键事实与来源</Text>
-            {structured.key_facts?.length
-              ? <EvidenceList items={structured.key_facts} />
-              : <div style={{ color: '#999', fontSize: 12, marginTop: 6 }}>未返回结构化事实</div>}
-          </Card>
-        </Col>
-        <Col xs={24} md={12}>
-          <Card size="small" style={{ height: '100%' }}>
-            <Text strong style={{ fontSize: 12 }}>主要风险与反证</Text>
-            {structured.risks?.length
-              ? <EvidenceList items={structured.risks} />
-              : <div style={{ color: '#999', fontSize: 12, marginTop: 6 }}>未返回结构化风险</div>}
-          </Card>
-        </Col>
-        <Col xs={24} md={12}>
-          <Card size="small" style={{ height: '100%' }}>
-            <Text strong style={{ fontSize: 12 }}>对持仓/研究目标的影响</Text>
-            <div style={{ marginTop: 6, fontSize: 12, lineHeight: 1.7 }}>
-              {structured.impact || <Text type="secondary">未提供</Text>}
-            </div>
-          </Card>
-        </Col>
-        <Col xs={24} md={12}>
-          <Card size="small" style={{ height: '100%' }}>
-            <Text strong style={{ fontSize: 12 }}>下一步观察事项</Text>
-            {structured.next_watch?.length
-              ? <EvidenceList items={structured.next_watch} />
-              : <div style={{ color: '#999', fontSize: 12, marginTop: 6 }}>未提供</div>}
-          </Card>
-        </Col>
+        {brief.facts.length > 0 && (
+          <Col xs={24} md={12}>
+            <Card size="small" style={{ height: '100%' }}>
+              <Text strong style={{ fontSize: 12 }}>关键证据</Text>
+              <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                {brief.facts.map((item, index) => <EvidenceRow key={index} item={item} />)}
+              </div>
+            </Card>
+          </Col>
+        )}
+        {brief.risks.length > 0 && (
+          <Col xs={24} md={12}>
+            <Card size="small" style={{ height: '100%' }}>
+              <Text strong style={{ fontSize: 12 }}>关键风险</Text>
+              <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                {brief.risks.map((item, index) => <EvidenceRow key={index} item={item} />)}
+              </div>
+            </Card>
+          </Col>
+        )}
+        {brief.nextWatch && (
+          <Col xs={24}>
+            <Card size="small">
+              <Text strong style={{ fontSize: 12 }}>下一步观察</Text>
+              <div style={{ marginTop: 4, fontSize: 12, lineHeight: 1.6 }}>{brief.nextWatch}</div>
+            </Card>
+          </Col>
+        )}
       </Row>
-      {structured.changes && (
-        <Card size="small" style={{ marginTop: 10, borderColor: '#ffe58f' }}>
-          <Space wrap>
-            <Tag color="gold">更新对照</Tag>
-            {structured.changes.comparison_method === 'deterministic' && <Tag>自动文本对照</Tag>}
-          </Space>
-          <Row gutter={[10, 8]} style={{ marginTop: 8 }}>
-            {[
-              ['新增事实', 'added_facts'],
-              ['得到支持的假设', 'assumptions_supported'],
-              ['被推翻的假设', 'assumptions_invalidated'],
-              ['结论变化及依据', 'conclusion_changes'],
-              ['仍未解决的跟踪事项', 'unresolved_tracking'],
-              ['资料覆盖不足', 'coverage_gaps'],
-            ].map(([label, key]) => (
-              <Col xs={24} md={12} key={key}>
-                <Text strong style={{ fontSize: 11 }}>{label}</Text>
-                {(structured.changes[key] || []).length ? (
-                  <ul style={{ margin: '4px 0 0 18px', padding: 0, fontSize: 12, lineHeight: 1.6 }}>
-                    {structured.changes[key].map((item, index) => <li key={index}>{item}</li>)}
-                  </ul>
-                ) : (
-                  <div style={{ color: '#999', fontSize: 11 }}>无 / 未提供</div>
-                )}
-              </Col>
-            ))}
-          </Row>
-        </Card>
-      )}
-      <Text type="secondary" style={{ display: 'block', marginTop: 8, fontSize: 11 }}>
+      <Collapse size="small" ghost style={{ marginTop: 6 }} items={moreItems} />
+      <Text type="secondary" style={{ display: 'block', marginTop: 4, fontSize: 11 }}>
         {EVIDENCE_SOURCE_HINT} 数据时点：{dataAsOf(report)}
         {snapshot?.display_currency ? `；展示币种：${snapshot.display_currency}` : ''}
       </Text>
@@ -1578,16 +1648,36 @@ function ReportDetail({
       )}
 
       {report.report_md && <StructuredSummary report={report} />}
-      {report.report_md && <SourcePanel report={report} />}
-      {report.report_md && report.execution_mode === 'multi_agent' && <MultiAgentPanel report={report} />}
 
       {report.report_md ? (
-        <div className="research-reading">
-          <Text strong style={{ display: 'block', marginBottom: 8, fontSize: 13 }}>完整报告正文</Text>
-          <ReactMarkdown remarkPlugins={[remarkGfm]} components={mdComponents}>
-            {report.report_md}
-          </ReactMarkdown>
-        </div>
+        <Collapse
+          size="small"
+          style={{ marginBottom: 10 }}
+          defaultActiveKey={buildReportBrief(parseStructuredReport(report)) ? [] : ['full']}
+          items={[
+            {
+              key: 'full',
+              label: '完整报告正文',
+              children: (
+                <div className="research-reading">
+                  <ReactMarkdown remarkPlugins={[remarkGfm]} components={mdComponents}>
+                    {report.report_md}
+                  </ReactMarkdown>
+                </div>
+              ),
+            },
+            ...(report.source_status_json || report.sources_json ? [{
+              key: 'sources',
+              label: '来源与核验',
+              children: <SourcePanel report={report} />,
+            }] : []),
+            ...(report.execution_mode === 'multi_agent' ? [{
+              key: 'agents',
+              label: '多 Agent 角色明细',
+              children: <MultiAgentPanel report={report} />,
+            }] : []),
+          ]}
+        />
       ) : (
         !active && report.status !== 'failed' && (
           <Empty description="暂无报告内容" image={Empty.PRESENTED_IMAGE_SIMPLE} style={{ marginBottom: 10 }} />

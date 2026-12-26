@@ -33,3 +33,33 @@ def fetch_usdcny() -> Optional[float]:
         pass
 
     return None
+
+
+# ---------------- 历史汇率（区间复盘折算用） ----------------
+_FX_HISTORY_CACHE: dict = {}
+
+
+def fetch_historical_usdcny(day: str) -> Optional[float]:
+    """返回某天 1 USD 兑 CNY（近似当日汇率）；取不到返回 None。
+
+    主源 frankfurter.dev（免费、无 key，取最近交易日）。结果进程内缓存。
+    """
+    if not day:
+        return None
+    if day in _FX_HISTORY_CACHE:
+        return _FX_HISTORY_CACHE[day]
+    try:
+        resp = requests.get(
+            "https://api.frankfurter.dev/v1/" + day,
+            params={"base": "USD", "symbols": "CNY"},
+            timeout=10,
+        )
+        resp.raise_for_status()
+        rate = (resp.json().get("rates") or {}).get("CNY")
+        if rate:
+            value = float(rate)
+            _FX_HISTORY_CACHE[day] = value
+            return value
+    except Exception:  # noqa: BLE001 — 取不到由调用方标注
+        pass
+    return None

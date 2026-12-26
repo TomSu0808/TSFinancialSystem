@@ -151,7 +151,7 @@ def _normalise_item(item: Any, default_kind: str = "analysis") -> Optional[Dict[
     kind = str(item.get("kind") or default_kind).lower()
     if kind not in _ITEM_KINDS:
         kind = default_kind
-    return {
+    out = {
         "text": text,
         "kind": kind,
         "source": item.get("source") or item.get("source_title") or None,
@@ -160,6 +160,11 @@ def _normalise_item(item: Any, default_kind: str = "analysis") -> Optional[Dict[
         "url": item.get("url") or None,
         "source_missing": kind == "fact" and not (item.get("source") or item.get("url")),
     }
+    # 跟踪事项的可量化字段不能被规范化丢掉（否则结构化跟踪会变成空字段）。
+    for key in ("metric", "review_date", "trigger_condition"):
+        if item.get(key) is not None:
+            out[key] = item[key]
+    return out
 
 
 def _normalise_items(value: Any, default_kind: str = "analysis") -> List[Dict[str, Any]]:
@@ -514,7 +519,14 @@ def build_multi_agent_structured(
 ) -> Dict[str, Any]:
     """确定性提取结构化摘要；不额外调用模型，也不把角色观点伪装成已核验事实。"""
     decision = (state.get("final_trade_decision") or "").strip()
-    summary = decision.split("\n\n")[0].strip() if decision else None
+    # 最终结论的第一段可能是「Rating: Hold」这类单行标签，先跳过，取下一段作为摘要。
+    paragraphs = [p.strip() for p in decision.split("\n\n") if p.strip()]
+    meaningful = next(
+        (p for p in paragraphs if not p.lower().startswith(("rating:", "评级：", "评级:"))),
+        paragraphs[0] if paragraphs else "",
+    )
+    summary = meaningful or None
+    rating = paragraphs[0] if paragraphs and paragraphs[0] != summary else None
     risk = state.get("risk_debate_state") or {}
     debate = state.get("investment_debate_state") or {}
     risks = []
@@ -541,7 +553,8 @@ def build_multi_agent_structured(
         "summary": summary,
         "key_facts": facts,
         "risks": risks,
-        "impact": summary,
+        # 影响与结论同文时不再重复一遍（前端首屏已展示 summary）。
+        "impact": None,
         "next_watch": [],
         "tracking": [],
         "questions": [],

@@ -18,6 +18,22 @@
 
 <!-- 在下面这条横线下方追加新记录，保持最新在最上 -->
 
+## [未发布] - 2026-12-26 历史盈亏问答与投研要点优先
+
+### 类型：✨新增 / 🐛修复
+
+- **改了什么**：
+  - 聊天时间词支持「11月」「11月到现在」「11月和12月」「11月1日往后」；追问给了新时间词用新时间重查。
+  - 新增「历史盈亏」事实块（`backend/portfolio_history.py`）：按 UTC 日汇总区间净盈亏、盈利日/亏损日合计、区间内累计盈亏最高（含日期）；优先用已记录的每日盈亏，缺失日期按「交易流水重放到当日 + 当时收盘价 + 当日汇率」重算并标注，缺数据标「缺失」不补 0。没有交易流水的持仓不拿当前股数冒充历史。
+  - `price_provider.fetch_daily_bars`（腾讯历史日线，A/港/美）与 `fx_provider.fetch_historical_usdcny`（frankfurter.dev）供重算使用。
+  - 投研报告改为「要点优先」：首屏只显示一句话结论、最多两条关键证据、一条关键风险、一条下一步观察；完整正文、来源与多 Agent 角色明细默认折叠（旧报告/解析失败时仍默认展开全文）。多 Agent 摘要跳过 `Rating:` 单行，`impact` 不再与 `summary` 重复。
+  - 报告 prompt 增加「先结论、少废话」契约（各节不重复、摘要约 200 字以内）；规范化保留跟踪事项的 `metric / review_date / trigger_condition`。
+- **为什么**：线上问「11 月到现在买/赚了多少」只查了默认最近 30 天；问盈利类问题没有历史数据只靠当前持仓；投研报告长篇重复，重点被淹没。
+- **影响范围**：`backend/portfolio_history.py`（新增）、`backend/portfolio_chat_context.py`、`backend/portfolio_chat_prompt.py`、`backend/portfolio_chat.py`、`backend/price_provider.py`、`backend/fx_provider.py`、`backend/research_prompt_builder.py`、`backend/research_structured.py`、`backend/tests/test_portfolio_history.py`（新增）、`backend/tests/test_research_brief.py`（新增）、`frontend/src/research.js`、`frontend/src/pages/Research.jsx`、`frontend/tests/research-helpers.test.js`。
+- **注意事项**：
+  - 后端 `pytest` 536 项全部通过。前端 `npm test`/`npm run build` 本机无 node 未运行，由部署时远程构建验证。
+  - 外部查询只发送公开标的代码与日期（行情历史、历史汇率），不发送持仓数量、成本或账户信息。
+
 ## [发布] - 2026-12-23 最高点情景与追问目标价上线
 
 ### 类型：🚀发布
