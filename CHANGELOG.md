@@ -18,6 +18,18 @@
 
 <!-- 在下面这条横线下方追加新记录，保持最新在最上 -->
 
+## [发布] - 2026-12-26 组合报告摘要口径一致性上线
+
+### 类型：🚀发布
+
+- **改了什么**：将提交 `c0a5e14` 部署到 Fly.io `tsfinancialsystem`（机器 `683e091cd24098`，版本 44）。
+- **为什么**：让线上组合报告 prompt 的摘要要求与「先结论、少废话」契约一致。
+- **影响范围**：`backend/research_prompt_builder.py`、`docs/portfolio-report-prompt.md`。
+- **注意事项**：
+  - 无数据库迁移、无新增依赖。
+  - 验证通过：`flyctl status` 版本 44 且机器 started；`/api/health` 返回 `{"status":"ok"}`；容器内 `grep` 确认 `research_prompt_builder.py` 含「一句话组合判断」。
+  - 同时清理了本机忽略目录：旧 `.venv-mac-py39`（1.5GB）、`.playwright-mcp`（122MB）、`.pytest_cache`、`__pycache__`；`backend/data.db.bak-20261101-111841` 保留未删。
+
 ## [未发布] - 2026-12-26 组合报告摘要口径与文档一致
 
 ### 类型：📝文档
