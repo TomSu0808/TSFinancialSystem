@@ -156,7 +156,7 @@ def _portfolio_loop_requirements(lang: str) -> str:
     return (
         "## 组合输出要求\n\n"
         "报告**必须**包含以下章节，使用二级 Markdown 标题（`##`）：\n\n"
-        "1. **## 结论摘要** — 用 3 条要点说明组合现状、主要问题和优先行动。\n"
+        "1. **## 结论摘要** — 一句话组合判断 + 最多两条依据（约 200 字以内）。\n"
         "2. **## 账户与配置分析** — 各账户、资产类型、币种分布、集中度和现金状态。\n"
         "3. **## 持仓建议** — 使用表格：`标的 | 账户/跨账户合计 | 当前权重 | 建议 | 依据 | 触发条件或待核实事项`。\n"
         "4. **## 核心假设** — 列出支撑建议的假设和尚未提供的用户偏好。\n"
@@ -178,7 +178,7 @@ def _portfolio_editorial_contract(lang: str) -> str:
 Return a polished Markdown report, never JSON, HTML, a code fence, or a transcript.
 Use exactly the eight level-two sections specified above, in that order. Do not number headings.
 Start with one title and one short blockquote stating input data time, currency, and coverage.
-Summary: exactly three '- ' bullets, each with a short bold label and one sentence.
+Start with one conclusion sentence (say "insufficient evidence" when not supported), then up to two '- ' bullets as key reasons; each bullet starts with a short bold label.
 Separate paragraphs and tables with blank lines. No nested lists, decorative emoji, ASCII charts,
 long separators, repeated disclaimers, or unexplained Markdown syntax.
 Use a valid GFM holding table; one row per holding, concise cells, no line breaks or unescaped pipes.
@@ -197,8 +197,8 @@ stating the report is for research and review and does not constitute investment
 先写一个一级标题「全账户投资组合分析」，再用一行引用注明输入数据时点、展示币种及估值覆盖范围。
 随后严格依次使用这八个二级标题，不加编号、不更名、不重复：
 ## 结论摘要
-恰好 3 条以「- 」开头的要点，分别对应组合现状、主要问题、优先行动。
-每条用 2–6 字加粗标签起头，随后一至两句，建议不超过 70 字；不堆砌全部持仓数字。
+先用一句话给出组合判断（证据不足就直说），随后最多 2 条以「- 」开头的关键依据，
+每条用 2–6 字加粗标签起头，建议不超过 70 字；不堆砌全部持仓数字。
 ## 账户与配置分析
 先用短段说明账户、资产类型和币种分布，再概括跨账户集中度及现金口径限制。
 ## 持仓建议
