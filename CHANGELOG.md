@@ -18,6 +18,18 @@
 
 <!-- 在下面这条横线下方追加新记录，保持最新在最上 -->
 
+## [发布] - 2026-12-26 历史盈亏问答与投研要点优先上线
+
+### 类型：🚀发布
+
+- **改了什么**：将提交 `458d354` 推送到 GitHub `main`，并部署到 Fly.io `tsfinancialsystem`（机器 `683e091cd24098`，版本 43）。
+- **为什么**：让聊天能回答「11 月到现在赚/亏/最高盈利」等区间收益问题并支持月份时间词；让投研报告首屏先给结论。
+- **影响范围**：GitHub `TomSu0808/TSFinancialSystem`；Fly.io `tsfinancialsystem`。
+- **注意事项**：
+  - 无数据库迁移、无新增依赖；外部请求仅发送公开代码与日期（腾讯历史日线、frankfurter.dev 历史汇率）。
+  - 验证通过：后端 `pytest` 536 项全部通过；`flyctl status` 版本 43 且机器 started；`/api/health` 返回 `{"status":"ok"}`；容器内确认 `/app/backend/portfolio_history.py` 存在、前端构建产物含新界面文案「关键证据」。
+  - 本机无 node，前端 `npm test`/`npm run build` 未在本地执行；远程构建已完成。
+
 ## [未发布] - 2026-12-26 历史盈亏问答与投研要点优先
 
 ### 类型：✨新增 / 🐛修复
